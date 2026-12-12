@@ -1,0 +1,68 @@
+<Window x:Class="DeskCast.Views.TitleButtonWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+        Title="DeskCast — Перенести окно"
+        Width="30"
+        Height="24"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Border x:Name="RootBorder"
+            CornerRadius="4"
+            BorderThickness="0"
+            Cursor="Hand"
+            MouseLeftButtonDown="RootBorder_OnMouseLeftButtonDown"
+            MouseLeftButtonUp="RootBorder_OnMouseLeftButtonUp"
+            MouseRightButtonUp="RootBorder_OnMouseRightButtonUp"
+            MouseLeave="RootBorder_OnMouseLeave">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Background" Value="Transparent" />
+                <Style.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="#2EFFFFFF" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <Border.ToolTip>
+            <ToolTip Padding="8,4"
+                     Background="{DynamicResource ControlFillColorDefaultBrush}"
+                     BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                     BorderThickness="1">
+                <TextBlock Text="На другой монитор · ПКМ — скрыть"
+                           FontSize="11.5"
+                           TextWrapping="NoWrap"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+            </ToolTip>
+        </Border.ToolTip>
+        <Border.ContextMenu>
+            <ContextMenu x:Name="ButtonContextMenu">
+                <MenuItem x:Name="ExcludeProcessMenuItem"
+                          Header="Скрыть для этой программы"
+                          Click="ExcludeProcessMenuItem_OnClick" />
+            </ContextMenu>
+        </Border.ContextMenu>
+        <ui:SymbolIcon Symbol="ArrowSwap20"
+                       FontSize="14"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+            <ui:SymbolIcon.Style>
+                <Style TargetType="ui:SymbolIcon">
+                    <Setter Property="Opacity" Value="0.82" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsMouseOver, ElementName=RootBorder}" Value="True">
+                            <Setter Property="Opacity" Value="1.0" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </ui:SymbolIcon.Style>
+        </ui:SymbolIcon>
+    </Border>
+</Window>

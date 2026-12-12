@@ -1,0 +1,26 @@
+<UserControl x:Class="DeskCast.Views.Controls.HotkeyBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <ui:TextBox x:Name="InputBox"
+                    Grid.Column="0"
+                    IsReadOnly="True"
+                    PlaceholderText="Не назначена (нажмите для записи)"
+                    PreviewKeyDown="InputBox_OnPreviewKeyDown"
+                    GotKeyboardFocus="InputBox_OnGotKeyboardFocus"
+                    LostKeyboardFocus="InputBox_OnLostKeyboardFocus"
+                    Cursor="Hand" />
+        <ui:Button Grid.Column="1"
+                   Margin="6,0,0,0"
+                   Appearance="Secondary"
+                   ToolTip="Отключить горячую клавишу"
+                   Icon="{ui:SymbolIcon Dismiss24}"
+                   Click="ClearButton_OnClick" />
+    </Grid>
+</UserControl>

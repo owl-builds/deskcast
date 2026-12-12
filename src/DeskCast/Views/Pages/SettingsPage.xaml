@@ -1,0 +1,752 @@
+<Page x:Class="DeskCast.Views.Pages.SettingsPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+      xmlns:controls="clr-namespace:DeskCast.Views.Controls"
+      Title="Настройки"
+      Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <Style x:Key="CollapsibleHeaderToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="4,6" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="HeaderBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter Grid.Column="0"
+                                                  VerticalAlignment="Center"
+                                                  HorizontalAlignment="Left" />
+                                <ui:SymbolIcon x:Name="ChevronIcon"
+                                               Grid.Column="1"
+                                               Symbol="ChevronDown20"
+                                               FontSize="16"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="HeaderBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ChevronIcon"
+                                        Property="Symbol"
+                                        Value="ChevronUp20" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ZoneCardToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="Padding" Value="10,10" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="CardBorder"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Opacity="0.58">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CardBorder"
+                                        Property="Opacity"
+                                        Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CardBorder"
+                                        Property="Opacity"
+                                        Value="1.0" />
+                                <Setter TargetName="CardBorder"
+                                        Property="Background"
+                                        Value="{DynamicResource ControlFillColorSecondaryBrush}" />
+                                <Setter TargetName="CardBorder"
+                                        Property="BorderBrush"
+                                        Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                <Setter Property="Foreground"
+                                        Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Page.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="20,12,20,24">
+            <TextBlock Text="Настройки DeskCast"
+                       FontSize="22"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       Margin="0,0,0,16" />
+
+            <!-- Основные параметры запуска -->
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                        <TextBlock Text="Запускать вместе с Windows"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="Добавляет DeskCast в автозагрузку текущего пользователя."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Grid.Column="1"
+                                     VerticalAlignment="Center"
+                                     IsChecked="{Binding StartWithWindows, Mode=TwoWay}" />
+                </Grid>
+            </ui:Card>
+
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                        <TextBlock Text="Сворачивать в трей при автозапуске"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="При запуске вместе с Windows программа сразу уходит в трей. При ручном открытии окно показывается сразу."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                    <ui:ToggleSwitch Grid.Column="1"
+                                     VerticalAlignment="Center"
+                                     IsChecked="{Binding StartMinimizedToTray, Mode=TwoWay}" />
+                </Grid>
+            </ui:Card>
+
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="260" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="Быстрый выбор пресета"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Открывает всплывающее меню поверх всех окон, чтобы переключить пресет без открытия программы. Очистите поле, чтобы отключить."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <controls:HotkeyBox Grid.Column="1"
+                                            VerticalAlignment="Center"
+                                            Hotkey="{Binding QuickSwitcherHotkey, Mode=TwoWay}" />
+                    </Grid>
+                    <TextBlock Text="{Binding QuickSwitcherHotkeyError}"
+                               Foreground="#FFFF6B6B"
+                               FontSize="12"
+                               Margin="0,8,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <Trigger Property="Text" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </Trigger>
+                                    <Trigger Property="Text" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Привязка окон к экрану -->
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="Привязка окон к экрану"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Раскладывает окна по половинам и третям, когда вы тянете их к краю экрана или зажимаете клавишу показа сетки."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="1"
+                                         VerticalAlignment="Center"
+                                         IsChecked="{Binding SmartSnapEnabled, Mode=TwoWay}" />
+                    </Grid>
+
+                    <ToggleButton x:Name="SnapParamsToggle"
+                                  Style="{StaticResource CollapsibleHeaderToggleStyle}"
+                                  Margin="0,12,0,0"
+                                  IsChecked="False"
+                                  IsEnabled="{Binding SmartSnapEnabled}">
+                        <TextBlock Text="Параметры привязки"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </ToggleButton>
+
+                    <StackPanel Margin="0,10,0,0"
+                                IsEnabled="{Binding SmartSnapEnabled}"
+                                Visibility="{Binding IsChecked, ElementName=SnapParamsToggle, Converter={StaticResource BoolToVisibility}}">
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="Привязка у краёв экрана"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <ui:ToggleSwitch Grid.Column="1"
+                                             IsChecked="{Binding SmartSnapEdgeEnabled, Mode=TwoWay}" />
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                <TextBlock Text="Особая сетка зон"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <TextBlock Text="Показывает сетку выбора зоны, если во время перетаскивания зажать выбранную клавишу."
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                            <ui:ToggleSwitch Grid.Column="1"
+                                             VerticalAlignment="Center"
+                                             IsChecked="{Binding SmartSnapShiftGridEnabled, Mode=TwoWay}" />
+                        </Grid>
+
+                        <StackPanel IsEnabled="{Binding SmartSnapShiftGridEnabled}">
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="160" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Клавиша показа сетки"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <ComboBox Grid.Column="1"
+                                          ItemsSource="{Binding GridModifierOptions}"
+                                          DisplayMemberPath="Label"
+                                          SelectedValuePath="Key"
+                                          SelectedValue="{Binding SmartSnapGridModifier, Mode=TwoWay}" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Цвет сетки"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <ItemsControl Grid.Column="1"
+                                              ItemsSource="{Binding GridColorSwatches}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal"
+                                                       HorizontalAlignment="Right" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Margin="4,2,0,2"
+                                                    Padding="0"
+                                                    Width="26"
+                                                    Height="26"
+                                                    Cursor="Hand"
+                                                    ToolTip="{Binding Name}"
+                                                    Command="{Binding DataContext.SelectGridColorCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                    CommandParameter="{Binding Hex}">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border x:Name="SwatchOuter"
+                                                                Width="26"
+                                                                Height="26"
+                                                                CornerRadius="13"
+                                                                Padding="2"
+                                                                BorderThickness="2"
+                                                                BorderBrush="Transparent">
+                                                            <Border CornerRadius="11"
+                                                                    Background="{Binding Brush}">
+                                                                <ui:SymbolIcon Symbol="Desktop20"
+                                                                               FontSize="11"
+                                                                               Foreground="#FFFFFFFF"
+                                                                               HorizontalAlignment="Center"
+                                                                               VerticalAlignment="Center"
+                                                                               Visibility="{Binding IsAuto, Converter={StaticResource BoolToVisibility}}" />
+                                                            </Border>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter TargetName="SwatchOuter"
+                                                                        Property="BorderBrush"
+                                                                        Value="#FFFFFFFF" />
+                                                            </DataTrigger>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter TargetName="SwatchOuter"
+                                                                        Property="Opacity"
+                                                                        Value="0.88" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="180" />
+                                    <ColumnDefinition Width="46" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Непрозрачность сетки"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                <Slider Grid.Column="1"
+                                        Minimum="15"
+                                        Maximum="85"
+                                        TickFrequency="5"
+                                        IsSnapToTickEnabled="False"
+                                        VerticalAlignment="Center"
+                                        Value="{Binding SmartSnapGridOpacityPercent, Mode=TwoWay}" />
+                                <TextBlock Grid.Column="2"
+                                           Text="{Binding SmartSnapGridOpacityPercentText}"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+
+                            <TextBlock Text="Разделы (зоны) в сетке"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Margin="0,2,0,8" />
+                            <UniformGrid Columns="4">
+                                <!-- 1. Весь экран -->
+                                <ToggleButton Style="{StaticResource ZoneCardToggleStyle}"
+                                              Margin="0,0,6,0"
+                                              IsChecked="{Binding SmartSnapShowFullScreen, Mode=TwoWay}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="54"
+                                                Height="34"
+                                                CornerRadius="4"
+                                                Padding="3"
+                                                BorderThickness="1"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                Background="{DynamicResource LayerFillColorDefaultBrush}">
+                                            <Border CornerRadius="2"
+                                                    Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                    Opacity="0.85" />
+                                        </Border>
+                                        <TextBlock Text="Весь экран"
+                                                   FontSize="11.5"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </ToggleButton>
+
+                                <!-- 2. Половины -->
+                                <ToggleButton Style="{StaticResource ZoneCardToggleStyle}"
+                                              Margin="3,0,3,0"
+                                              IsChecked="{Binding SmartSnapShowHalves, Mode=TwoWay}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="54"
+                                                Height="34"
+                                                CornerRadius="4"
+                                                Padding="3"
+                                                BorderThickness="1"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                Background="{DynamicResource LayerFillColorDefaultBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="2" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0"
+                                                        CornerRadius="2"
+                                                        Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                        Opacity="0.85" />
+                                                <Border Grid.Column="2"
+                                                        CornerRadius="2"
+                                                        Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                        Opacity="0.85" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="Половины"
+                                                   FontSize="11.5"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </ToggleButton>
+
+                                <!-- 3. Четверти (2x2) -->
+                                <ToggleButton Style="{StaticResource ZoneCardToggleStyle}"
+                                              Margin="3,0,3,0"
+                                              IsChecked="{Binding SmartSnapShowQuarters, Mode=TwoWay}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="54"
+                                                Height="34"
+                                                CornerRadius="4"
+                                                Padding="3"
+                                                BorderThickness="1"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                Background="{DynamicResource LayerFillColorDefaultBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="2" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="2" />
+                                                    <RowDefinition Height="*" />
+                                                </Grid.RowDefinitions>
+                                                <Border Grid.Row="0" Grid.Column="0" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                                <Border Grid.Row="0" Grid.Column="2" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                                <Border Grid.Row="2" Grid.Column="0" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                                <Border Grid.Row="2" Grid.Column="2" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="Четверти"
+                                                   FontSize="11.5"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </ToggleButton>
+
+                                <!-- 4. Трети (вертикальный экран 1x3) -->
+                                <ToggleButton Style="{StaticResource ZoneCardToggleStyle}"
+                                              Margin="6,0,0,0"
+                                              IsChecked="{Binding SmartSnapShowThirds, Mode=TwoWay}">
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border Width="26"
+                                                Height="34"
+                                                CornerRadius="4"
+                                                Padding="3"
+                                                BorderThickness="1"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                Background="{DynamicResource LayerFillColorDefaultBrush}">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="2" />
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="2" />
+                                                    <RowDefinition Height="*" />
+                                                </Grid.RowDefinitions>
+                                                <Border Grid.Row="0" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                                <Border Grid.Row="2" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                                <Border Grid.Row="4" CornerRadius="1.5" Background="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0.85" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="Трети"
+                                                   FontSize="11.5"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,6,0,0" />
+                                    </StackPanel>
+                                </ToggleButton>
+                            </UniformGrid>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Кнопка переноса окна на другой монитор -->
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="Кнопка переноса окна на другой монитор"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Показывает компактную кнопку в заголовке активного окна. Нажатие переносит окно на следующий экран с подбором размера. Правый клик по кнопке скрывает её для выбранной программы."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="1"
+                                         VerticalAlignment="Center"
+                                         IsChecked="{Binding TitleButtonEnabled, Mode=TwoWay}" />
+                    </Grid>
+
+                    <ToggleButton x:Name="ExcludedProgramsToggle"
+                                  Style="{StaticResource CollapsibleHeaderToggleStyle}"
+                                  Margin="0,12,0,0"
+                                  IsChecked="False"
+                                  IsEnabled="{Binding TitleButtonEnabled}">
+                        <TextBlock Text="Исключённые программы"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </ToggleButton>
+
+                    <StackPanel Margin="0,10,0,0"
+                                IsEnabled="{Binding TitleButtonEnabled}"
+                                Visibility="{Binding IsChecked, ElementName=ExcludedProgramsToggle, Converter={StaticResource BoolToVisibility}}">
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ui:TextBox Grid.Column="0"
+                                            PlaceholderText="Имя процесса, например notepad или telegram"
+                                            Text="{Binding NewExcludedProcessName, UpdateSourceTrigger=PropertyChanged}"
+                                            Margin="0,0,8,0" />
+                                <ui:Button Grid.Column="1"
+                                           Appearance="Secondary"
+                                           Icon="{ui:SymbolIcon Add20}"
+                                           Content="Добавить"
+                                           Command="{Binding AddExcludedProcessCommand}" />
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding ExcludedProcesses}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,6"
+                                                Padding="10,6"
+                                                CornerRadius="6"
+                                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding}"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                <ui:Button Grid.Column="1"
+                                                           Appearance="Transparent"
+                                                           Padding="6,4"
+                                                           Icon="{ui:SymbolIcon Delete20}"
+                                                           ToolTip="Убрать из исключений"
+                                                           Command="{Binding DataContext.RemoveExcludedProcessCommand, RelativeSource={RelativeSource AncestorType=Page}}"
+                                                           CommandParameter="{Binding}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Text="Список исключений пуст. Нажмите правой кнопкой мыши по кнопке переноса в любом окне, чтобы скрыть её для этой программы."
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ExcludedProcesses.Count}" Value="0">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                </StackPanel>
+            </ui:Card>
+
+            <!-- Резервная копия пресетов -->
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                        <TextBlock Text="Резервная копия пресетов"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock Text="Сохраните пресеты в файл для переноса на другой компьютер или восстановите из ранее сохранённой копии."
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <ui:Button Appearance="Secondary"
+                                   Icon="{ui:SymbolIcon ArrowUpload20}"
+                                   Content="Экспорт в файл"
+                                   Command="{Binding ExportPresetsCommand}"
+                                   Margin="0,0,8,0" />
+                        <ui:Button Appearance="Secondary"
+                                   Icon="{ui:SymbolIcon ArrowDownload20}"
+                                   Content="Импорт из файла"
+                                   Command="{Binding ImportPresetsCommand}" />
+                    </StackPanel>
+                </Grid>
+            </ui:Card>
+
+            <!-- Расширенные настройки -->
+            <ui:Card Margin="0,0,0,10" Padding="16,12">
+                <StackPanel>
+                    <ToggleButton x:Name="AdvancedSettingsToggle"
+                                  Style="{StaticResource CollapsibleHeaderToggleStyle}"
+                                  IsChecked="False">
+                        <TextBlock Text="Расширенные настройки"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    </ToggleButton>
+
+                    <StackPanel Margin="0,10,0,0"
+                                Visibility="{Binding IsChecked, ElementName=AdvancedSettingsToggle, Converter={StaticResource BoolToVisibility}}">
+                        <Border Margin="0,0,0,10"
+                                Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Автоматически возвращать раскладку при смене мониторов"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Если отключить и снова подключить монитор или сменить разрешение, программа через пару секунд вернёт последний активный пресет."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <ui:ToggleSwitch Grid.Column="1"
+                                                 VerticalAlignment="Center"
+                                                 IsChecked="{Binding AutoRestoreOnDisplayChange, Mode=TwoWay}" />
+                            </Grid>
+                        </Border>
+
+                        <Border Margin="0,0,0,10"
+                                Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="160" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Ожидание запуска тяжёлых программ (сек.)"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Если закрытая программа открывается долго, DeskCast будет ждать появления её окна это время, чтобы расставить его на место. По умолчанию 10 секунд."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <ui:NumberBox Grid.Column="1"
+                                              VerticalAlignment="Center"
+                                              Minimum="2"
+                                              Maximum="60"
+                                              Value="{Binding LaunchTimeoutSeconds, Mode=TwoWay}" />
+                            </Grid>
+                        </Border>
+
+                        <Border Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Папка конфигурации и логов"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{Binding DataDirectory}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <ui:Button Grid.Column="1"
+                                           VerticalAlignment="Center"
+                                           Appearance="Secondary"
+                                           Icon="{ui:SymbolIcon FolderOpen24}"
+                                           Content="Открыть папку"
+                                           Command="{Binding OpenDataFolderCommand}" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ui:Card>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,16 @@
+<Window x:Class="DeskCast.Views.SnapOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskCast — Подсветка зоны"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        IsHitTestVisible="False"
+        Topmost="True">
+    <Canvas x:Name="OverlayCanvas"
+            Background="Transparent"
+            IsHitTestVisible="False" />
+</Window>

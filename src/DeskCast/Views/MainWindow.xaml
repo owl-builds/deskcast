@@ -1,0 +1,70 @@
+<ui:FluentWindow x:Class="DeskCast.Views.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:tray="clr-namespace:Wpf.Ui.Tray.Controls;assembly=Wpf.Ui.Tray"
+                 Title="DeskCast"
+                 Width="1120"
+                 Height="740"
+                 MinWidth="960"
+                 MinHeight="660"
+                 Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="DeskCast" Icon="pack://application:,,,/Assets/deskcast.ico" />
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="170" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Боковая панель навигации -->
+            <StackPanel Grid.Column="0" Margin="12,12,0,12">
+                <ui:Button x:Name="NavPresetsButton"
+                           HorizontalAlignment="Stretch"
+                           HorizontalContentAlignment="Left"
+                           Appearance="Primary"
+                           Icon="{ui:SymbolIcon WindowApps24}"
+                           Content="Пресеты"
+                           Margin="0,0,0,6"
+                           Click="NavPresetsButton_OnClick" />
+                <ui:Button x:Name="NavSettingsButton"
+                           HorizontalAlignment="Stretch"
+                           HorizontalContentAlignment="Left"
+                           Appearance="Transparent"
+                           Icon="{ui:SymbolIcon Settings24}"
+                           Content="Настройки"
+                           Click="NavSettingsButton_OnClick" />
+            </StackPanel>
+
+            <!-- Контент страниц -->
+            <Frame x:Name="ContentFrame"
+                   Grid.Column="1"
+                   NavigationUIVisibility="Hidden" />
+
+            <!-- Уведомления Snackbar -->
+            <ui:SnackbarPresenter x:Name="SnackbarPresenter"
+                                  Grid.Column="1"
+                                  VerticalAlignment="Bottom"
+                                  Margin="16,0,16,12" />
+        </Grid>
+
+        <!-- Иконка в системном трее -->
+        <tray:NotifyIcon x:Name="TrayIcon"
+                         TooltipText="DeskCast — управление окнами"
+                         Icon="pack://application:,,,/Assets/deskcast.ico"
+                         LeftClick="TrayIcon_OnLeftClick">
+            <tray:NotifyIcon.Menu>
+                <ContextMenu x:Name="TrayContextMenu" />
+            </tray:NotifyIcon.Menu>
+        </tray:NotifyIcon>
+    </Grid>
+</ui:FluentWindow>

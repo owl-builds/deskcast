@@ -1,0 +1,23 @@
+<Application x:Class="DeskCast.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Dark" />
+                <ui:ControlsDictionary />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Контрастный синий акцент с белым текстом для Primary-кнопок -->
+            <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF2563EB" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF1D4ED8" />
+            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#FF1E40AF" />
+            <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

@@ -1,0 +1,27 @@
+# .NET / Visual Studio
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Temp & local artifacts
+.temp/
+*.tmp
+*.log
+
+# Internal planning & spec drafts
+GEMINI.md
+IMPLEMENTATION_PLAN.md
+STAGE2_PLAN.md
+STAGE3_PLAN.md
+STAGE4_REPORT.md
+STATE.md
+PROJECT_SPEC.md
