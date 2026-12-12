@@ -33,9 +33,9 @@
 ## Download & Requirements
 
 - **OS:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
-- **Runtime:** [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-- **Binary:** Download `DeskCast-v1.0.0-win-x64.exe` (~6 MB single-file) from [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) and run it—no installer required.
-- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `AF4FBA0EBCB9584136F2F3CA6F6EBC77DFE75DE7BE55190C10AB2F969FDD6EEB`
+- **Runtime:** None required (self-contained `.NET 8` single-file binary)
+- **Binary:** Download `DeskCast-v1.0.0-win-x64.exe` (~70.57 MB single-file) from [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) and run it—no installer required.
+- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `79491DC269492AF31E1DFCF6B8C4C48925746E1D4900DC2DA1D29654DF215B5B`
 
 ---
 
@@ -77,6 +77,18 @@ flowchart TB
 ```powershell
 dotnet test DeskCast.sln -c Release
 .\build-release.ps1
+```
+
+### Compact Build (Lite, ~6 MB)
+
+If you already have [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) installed, you can build the compact framework-dependent binary locally:
+
+```powershell
+# Build both standalone and lite binaries
+.\build-release.ps1 -IncludeLite
+
+# Or build only Lite directly (~6 MB, requires .NET 8 Desktop Runtime x64)
+dotnet publish src\DeskCast\DeskCast.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o publish\lite
 ```
 
 ## License

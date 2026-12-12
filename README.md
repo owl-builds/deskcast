@@ -33,9 +33,9 @@
 ## Скачивание и требования
 
 - **ОС:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
-- **Зависимости:** [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-- **Сборка:** скачайте однофайловый `DeskCast-v1.0.0-win-x64.exe` (~6 MB) со страницы [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) — установка не требуется.
-- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `AF4FBA0EBCB9584136F2F3CA6F6EBC77DFE75DE7BE55190C10AB2F969FDD6EEB`
+- **Зависимости:** не требуются (`.NET 8` уже встроен в сборку)
+- **Сборка:** скачайте однофайловый `DeskCast-v1.0.0-win-x64.exe` (~70.57 MB) со страницы [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) — установка не требуется.
+- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `79491DC269492AF31E1DFCF6B8C4C48925746E1D4900DC2DA1D29654DF215B5B`
 
 ---
 
@@ -126,8 +126,20 @@ flowchart TB
 # Запуск всех 105 unit-тестов (xUnit)
 dotnet test DeskCast.sln -c Release
 
-# Однофайловая релизная сборка publish\DeskCast.exe
+# Автономная однофайловая релизная сборка publish\v<Version>\DeskCast-v<Version>-win-x64.exe
 .\build-release.ps1
+```
+
+### Компактная сборка (Lite, ~6 МБ)
+
+Если у вас уже установлен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0), компактную однофайловую версию можно собрать локально:
+
+```powershell
+# Сборка автономной + компактной (Lite) версии
+.\build-release.ps1 -IncludeLite
+
+# Или напрямую только Lite (~6 МБ, требует .NET 8 Desktop Runtime x64)
+dotnet publish src\DeskCast\DeskCast.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o publish\lite
 ```
 
 ### Известные ограничения
