@@ -1,133 +1,143 @@
 <div align="center">
 
-![DeskCast Hero Banner](docs/assets/hero-banner.png)
-
 # DeskCast
 
-**Lightweight native Windows 10/11 (x64) tray utility for multi-monitor workspace presets, Smart Snap zone grids, one-click titlebar monitor transfer, and per-preset audio switching.**
+**Лёгкая нативная desktop-утилита для Windows 10/11 (x64), работающая в системном трее: пресеты раскладок окон, Smart Snap с поддержкой вертикальных мониторов, кнопка переноса окна в заголовке и переключение аудиовыхода.**
 
 [![CI](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml/badge.svg)](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml)
-[![Release v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=release&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
+[![Релиз v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0%20Windows%20x64-512BD4)](https://dotnet.microsoft.com/)
-[![Tests](https://img.shields.io/badge/xUnit%20Tests-105%2F105%20passed-16a34a)](#build--tests)
-[![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
+[![Тесты](https://img.shields.io/badge/xUnit-105%2F105%20%D0%BF%D1%80%D0%BE%D0%B9%D0%B4%D0%B5%D0%BD%D0%BE-16a34a)](#сборка-и-тесты)
+[![Лицензия: MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-slate.svg)](LICENSE)
 
-[🇷🇺 Русская версия (Russian)](README.ru.md) · [⬇️ Download v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
+[🇬🇧 English version](README.en.md) · [⬇️ Скачать v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
 
+</div>
+
+<div align="center">
+  <img src="docs/assets/screen-presets.png" alt="DeskCast — Пресеты раскладок и миникарта мониторов" width="880" />
 </div>
 
 ---
 
-## Overview
+## О проекте
 
-**DeskCast** is built for multi-monitor setups (including mixed **landscape + portrait** configurations and 2–3 horizontal displays). It solves three daily workflow bottlenecks without background bloat or DLL injection:
+**DeskCast** решает три ежедневные задачи на мультимониторных системах (включая связки «горизонтальный + вертикальный монитор» и 2–3 горизонтальных экрана):
 
-1. **Instant Workspace Presets:** Save and restore window layouts across monitors—automatically launching missing apps, restoring exact Explorer folders and browser windows, switching the default audio output, and running custom actions.
-2. **Smart Snap & Custom Zone Grid:** Snap windows to screen edges or hold a modifier key (`Shift` / `Ctrl` / `Alt`) while dragging to drop windows into landscape halves/quarters or **portrait 50/50 & vertical thirds**.
-3. **One-Click Titlebar Transfer Button:** A subtle, non-activating overlay button next to the active window's caption controls that moves or maximizes the window onto the next monitor.
+1. **Мгновенное сохранение и восстановление рабочих пространств (пресетов раскладок окон)** вместе с запуском недостающих программ, переключением аудиовыхода и дополнительными действиями.
+2. **Удобная привязка окон к краям и настраиваемой сетке зон (Smart Snap)**, включая полноценную поддержку вертикальных мониторов (верх/низ 50% и три вертикальные трети).
+3. **Ненавязчивая нативная кнопка в заголовке активного окна** для переноса его на следующий монитор в один клик.
 
 ---
 
-## Download & Requirements
+## Скачивание и требования
 
-- **OS:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
-- **Runtime:** [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
-- **Binary:** Download `DeskCast-v1.0.0-win-x64.exe` (~6 MB single-file) from [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) and run it—no installer required.
+- **ОС:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
+- **Зависимости:** [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)
+- **Сборка:** скачайте однофайловый `DeskCast-v1.0.0-win-x64.exe` (~6 MB) со страницы [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) — установка не требуется.
 - **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `AF4FBA0EBCB9584136F2F3CA6F6EBC77DFE75DE7BE55190C10AB2F969FDD6EEB`
 
 ---
 
-## Key Features
+## Ключевые возможности
 
-### 1. Window Layout Presets & Visual Minimap
+### 1. Пресеты раскладок окон и визуальная миникарта
 
-<div align="center">
-  <img src="docs/assets/screen-presets.png" alt="DeskCast Presets & Monitor Minimap" width="880" />
-</div>
-
-- **One-Click Snapshot ("Снять пресет"):** Captures all open user windows, exact coordinates, window state (`Normal` / `Maximized`), Z-order, target monitor (`DeviceId` / `DeviceName` / geometry), and executable path.
-- **Smart Restoration:** Repositions already-running windows and automatically launches missing applications, placing their main window once it appears (configurable launch timeout).
-- **Accurate Matching for Complex Windows:**
-  - **Windows Explorer:** Restores exact open folder paths via Shell COM (`IShellWindows`).
-  - **Browsers (Chrome, Edge, Brave, Firefox, etc.):** Distinguishes multiple windows and private/incognito sessions by reading command-line arguments from PEB and analyzing titles.
-  - **UWP / Microsoft Store Apps:** Launches and matches by `AppUserModelId`.
-- **Per-Preset Extra Windows Policy:**
-  - *Keep* — leave unrelated windows untouched.
-  - *Minimize* — minimize all windows outside the preset.
-  - *Close* — gracefully close via `WM_CLOSE` (never force-kills).
-- **Proportional Monitor Minimap:** Renders real display geometry (including vertical monitors and negative virtual-screen coordinates), taskbar strips, monitor model labels above frames, and Z-ordered window cards with app icons and detailed tooltips.
-- **Quick Switcher (`Alt+~`):** Topmost overlay over all windows with preset list, minimap preview, and selection via arrows, `1–9` keys, or mouse.
-- **Preset Editor & JSON Portability:** Rename presets, toggle/remove individual windows, re-capture layouts, assign global hotkeys (`Ctrl+Alt+1..9` or custom combos with conflict detection), and export/import presets in JSON with validation and safe merging.
-
----
-
-### 2. Smart Snap — Edge Snap & Custom Zone Grid
+- **Снимок в один клик («Снять пресет»):** фиксирует все открытые пользовательские окна, их точные координаты, состояние (`Normal` / `Maximized`), Z-order (порядок перекрытия), привязку к конкретному монитору (`DeviceId` / `DeviceName` / геометрия) и путь к приложению.
+- **Умное восстановление:** уже открытые окна аккуратно перемещает на места, а отсутствующие программы запускает автоматически и расставляет после появления их главного окна (с настраиваемым таймаутом).
+- **Точное сопоставление сложных окон:**
+  - **Проводник Windows** — восстанавливает конкретные открытые папки через Shell COM (`IShellWindows`).
+  - **Браузеры (Chrome, Edge, Brave, Firefox и др.)** — различает несколько окон и приватные/инкогнито-окна (с чтением аргументов запуска из PEB и анализом заголовков).
+  - **UWP / Store-приложения** — запуск и сопоставление по `AppUserModelId`.
+- **Политика «Лишние окна» (настраивается отдельно для каждого пресета):**
+  - *Оставить* — не трогать окна вне пресета.
+  - *Свернуть* — свернуть все остальные окна.
+  - *Закрыть* — корректно закрыть через `WM_CLOSE` (без принудительного kill).
+- **Пропорциональная миникарта мониторов:** отображает реальную геометрию всех подключённых экранов (включая вертикальные и экраны с отрицательными координатами), полосы панели задач, подписи моделей мониторов над рамками и карточки окон с иконками приложений и соблюдением Z-order.
+- **Быстрый свитчер (`Alt+~`):** всплывающий оверлей поверх всех окон со списком пресетов, превью-миникартой, переключением стрелками, цифрами `1–9` или мышью.
+- **Глобальные хоткеи и редактор пресетов:** автоматическое и ручное назначение (`Ctrl+Alt+1..9` и любые комбинации с проверкой конфликтов), переснятие, переименование, включение/выключение отдельных окон, экспорт и импорт пресетов в JSON с валидацией и безопасным слиянием.
 
 <div align="center">
-  <img src="docs/assets/smart-snap-zones.png" alt="DeskCast Smart Snap Zones" width="880" />
+  <img src="docs/assets/screen-windows.png" alt="DeskCast — Список окон пресета" width="880" />
 </div>
 
-- **Automatic Orientation Detection:**
-  - **Portrait Monitor:** Top / Bottom 50% halves, 3 vertical thirds (Top / Center / Bottom), Full Screen.
-  - **Landscape Monitor:** Left / Right 50% halves, 2×2 quarters, Full Screen.
-- **Two Independent Modes:**
-  - **Edge Snap:** Dragging a window to a screen edge snaps it to the work area (taskbar-aware, with a seam guard between adjacent monitors to prevent accidental triggers).
-  - **Custom Zone Grid:** Hold `Shift`, `Ctrl`, or `Alt` while dragging to reveal an interactive zone overlay with live target preview and `Esc` / release-outside cancellation hint.
-- **Customization:** Uses the live **Windows DWM Accent Color** (`auto`) with fallback for overly dark shades, or choose from **12 preset swatches**, adjustable opacity (15%–85%), and per-group zone toggles.
-
 ---
 
-### 3. Titlebar Monitor Transfer Button
-
-- **Non-Activating Caption Overlay:** Attaches a compact translucent transfer button next to the active window's standard caption buttons via `SetWinEventHook`—**zero DLL injection**.
-- **Orientation-Aware Adaptation:**
-  - Maximized windows are re-maximized on the target monitor.
-  - When moving between **landscape ↔ portrait** displays, oversized windows are neatly scaled into the target work area with comfortable padding and centered.
-- **Exclusions:** Automatically hides in fullscreen games and system windows, plus right-click to exclude any app immediately (editable in Settings).
-
----
-
-### 4. Per-Preset Audio, Actions & Auto-Restore
-
-- **Native Audio Output Switching:** Switches the Windows default playback device (speakers, headphones, monitor audio) per preset via Core Audio COM (`IMMDeviceEnumerator` + `IPolicyConfig`, `eConsole` & `eMultimedia` roles).
-- **Preset Actions:** Automatically open `http://`/`https://` URLs or launch auxiliary scripts/programs with arguments when activating a preset.
-- **Restore Last Preset & Display Trigger:** Includes a tray menu action to restore the last applied preset and optional automatic re-apply when monitors connect/disconnect (`DisplaySettingsChanged` with 1.5s debounce).
-
----
-
-## Under the Hood & Architecture
+### 2. Звук, дополнительные действия и автовосстановление
 
 <div align="center">
-  <img src="docs/assets/architecture-diagram.png" alt="DeskCast Architecture" width="880" />
+  <img src="docs/assets/screen-actions.png" alt="DeskCast — Переключение звука и действия пресета" width="880" />
 </div>
 
-- **Pixel-Accurate DWM Compensation:** Accounts for invisible `DWMWA_EXTENDED_FRAME_BOUNDS` borders and the 1 px translucent outer frame on Windows 10 (including the top edge of unfocused `WS_CAPTION | WS_THICKFRAME` windows) so snapped windows sit flush with zero gaps.
-- **Per-Monitor DPI Aware v2:** Two-pass `SetWindowPos` positioning when moving windows across displays with different scaling factors (e.g., 100% ↔ 125% / 150%).
-- **Safety & Isolation:**
-  - Zero DLL injection—uses standard Win32/COM APIs isolated in `Core/Native/`.
-  - Graceful UIPI handling (elevated windows are safely skipped with notification) and hung-window protection (`IsHungAppWindow` / `SendMessageTimeoutW`).
-- **100% Offline & Private:** Zero telemetry; all presets and settings live locally in `%AppData%\DeskCast\` as readable JSON.
+- **Переключение устройства вывода звука на пресет:** нативное переключение аудиовыхода Windows (колонки, наушники, монитор) через Core Audio COM (`IMMDeviceEnumerator` + `IPolicyConfig`, роли `eConsole` и `eMultimedia`).
+- **Дополнительные действия пресета:** автоматическое открытие веб-ссылок (`http://`/`https://`) и запуск программ или скриптов с аргументами при включении пресета.
+- **Возврат последнего пресета и триггер мониторов:** пункт «Вернуть последний пресет» в меню трея и опциональное автовосстановление раскладки при подключении/отключении мониторов (`DisplaySettingsChanged` с дебаунсом 1.5 сек).
 
 ---
 
-## Build & Tests
+### 3. Smart Snap — привязка окон к краям и «Особая сетка зон»
+
+- **Автоопределение ориентации монитора:**
+  - *Вертикальный монитор:* верхняя/нижняя половина (50% / 50%), три вертикальные трети (верх / центр / низ), весь экран.
+  - *Горизонтальный монитор:* левая/правая половина (50% / 50%), четыре четверти (2×2), весь экран.
+- **Два независимых режима работы:**
+  - *Привязка у краёв экрана* — при перетаскивании окна к краю (с поддержкой полосы панели задач и защитой от случайного срабатывания на стыке двух мониторов).
+  - *Особая сетка зон* — при удержании клавиши-модификатора (`Shift`, `Ctrl` или `Alt`) во время перетаскивания появляется интерактивная сетка зон с превью итоговой области и подсказкой отмены.
+- **Кастомизация сетки:** цвет подсветки **«Как в Windows»** (динамически читает актуальный системный цвет акцента из DWM с fallback для слишком тёмных оттенков) или выбор из **12 готовых оттенков**, регулировка непрозрачности (15%–85%) и включение/отключение отдельных групп зон.
+
+### 4. Кнопка переноса окна на другой монитор
+
+- **Неактивируемый оверлей в заголовке:** компактная полупрозрачная кнопка рядом со стандартными кнопками управления активного окна (через `SetWinEventHook`, **без DLL-инъекций**).
+- **Умная адаптация при переносе:**
+  - Для развёрнутых окон — разворачивает на целевом экране.
+  - При смене ориентации (горизонтальный ↔ вертикальный) — аккуратно вписывает окно в рабочую область с комфортным отступом и центрирует.
+- **Исключения:** автоматическое скрытие в полноэкранных играх и системных окнах, плюс быстрое добавление любой программы в список исключений правым кликом по кнопке.
+
+<div align="center">
+  <img src="docs/assets/screen-settings.png" alt="DeskCast — Настройки приложения" width="880" />
+</div>
+
+---
+
+## Инженерные особенности и архитектура
+
+```mermaid
+flowchart TB
+    UI["Слой представления (WPF + WPF-UI 3.0.5 Mica)<br/>MainWindow · MonitorMinimapControl · QuickSwitcherWindow · SnapOverlayWindow · TitleButtonWindow"]
+    SRV["Сервисы и математика (DeskCast.Core)<br/>PresetApplier · WindowMatcher · SnapZoneCalculator · WindowRectMath · AudioDeviceService · DisplayChangeMonitorService"]
+    NAT["Изолированный нативный слой (Core/Native/)<br/>DwmGetWindowAttribute · 2-pass SetWindowPos (DPI v2) · SetWinEventHook · IShellWindows · PEB · Core Audio IPolicyConfig"]
+    DATA["Локальное хранение (%AppData%\\DeskCast\\)<br/>presets.json · settings.json · Импорт/Экспорт · 0 телеметрии"]
+
+    UI --> SRV --> NAT --> DATA
+```
+
+- **Пиксельно-точная DWM-компенсация:** учитывает невидимые рамки `DWMWA_EXTENDED_FRAME_BOUNDS` и 1 px полупрозрачный внешний контур Windows 10 (включая верхний край `WS_CAPTION | WS_THICKFRAME` окон при потере фокуса), чтобы окна вставали стык в стык без зазоров.
+- **Per-Monitor DPI Aware v2:** двухпроходное позиционирование `SetWindowPos` при переносе окон между мониторами с разным масштабированием (100% ↔ 125% / 150%).
+- **Безопасность и стабильность:**
+  - Никаких DLL-инъекций — только штатные Win32/COM API, изолированные в `Core/Native/`.
+  - Корректная обработка UIPI (окна с правами администратора безопасно пропускаются) и зависших окон (`IsHungAppWindow` / `SendMessageTimeoutW`).
+- **Локальное хранение и приватность:** полностью офлайн, без телеметрии; настройки и пресеты хранятся в `%AppData%\DeskCast\` в читаемом JSON.
+
+---
+
+## Сборка и тесты
 
 ```powershell
-# Run all 105 xUnit tests (Debug or Release)
+# Запуск всех 105 unit-тестов (xUnit)
 dotnet test DeskCast.sln -c Release
 
-# Build single-file Release binary (publish\DeskCast.exe)
+# Однофайловая релизная сборка publish\DeskCast.exe
 .\build-release.ps1
 ```
 
-### Known Limitations
+### Известные ограничения
 
-- Windows belonging to elevated (Administrator) processes are skipped safely due to Windows UIPI when DeskCast runs as a standard user.
-- For UWP apps that already have another window open with the same `AppUserModelId`, capturing the new window is bounded by `LaunchTimeoutMs` (default 10s).
-- Command-line inspection from PEB is skipped for 32-bit (WoW64) browser processes; matching falls back to window title, `IsPrivateWindow`, and order.
+- Окна приложений, запущенных от имени администратора (UIPI), безопасно пропускаются, если сам DeskCast запущен с обычными правами.
+- Для UWP-приложений, у которых при старте уже открыто другое окно того же `AppUserModelId`, перехват нового окна ограничен таймаутом `LaunchTimeoutMs` (по умолчанию 10 сек).
+- Для 32-битных (WoW64) браузеров чтение командной строки из PEB пропускается; сопоставление идёт по заголовку, `IsPrivateWindow` и порядку.
 
 ---
 
-## License
+## Лицензия
 
-MIT © [Artem Efimenko (owl-builds)](LICENSE)
+MIT © [Артём Ефименко (owl-builds)](LICENSE)
