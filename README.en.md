@@ -8,7 +8,7 @@
 [![Release v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=release&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0%20Windows%20x64-512BD4)](https://dotnet.microsoft.com/)
 [![Tests](https://img.shields.io/badge/xUnit%20Tests-105%2F105%20passed-16a34a)](#build--tests)
-[![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](LICENSE)
+[![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-dc2626)](LICENSE)
 
 [🇷🇺 Русская версия (основная)](README.md) · [⬇️ Download v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
 
@@ -81,4 +81,5 @@ dotnet test DeskCast.sln -c Release
 
 ## License
 
-MIT © [Artem Efimenko (owl-builds)](LICENSE)
+**All Rights Reserved (Source-Available)** © [Artem Efimenko (owl-builds)](LICENSE).  
+Source code is publicly visible strictly for viewing and evaluation; copying, use, modification, or distribution without prior written permission is prohibited.

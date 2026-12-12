@@ -8,7 +8,7 @@
 [![Релиз v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0%20Windows%20x64-512BD4)](https://dotnet.microsoft.com/)
 [![Тесты](https://img.shields.io/badge/xUnit-105%2F105%20%D0%BF%D1%80%D0%BE%D0%B9%D0%B4%D0%B5%D0%BD%D0%BE-16a34a)](#сборка-и-тесты)
-[![Лицензия: MIT](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-MIT-slate.svg)](LICENSE)
+[![Лицензия: All Rights Reserved](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-All%20Rights%20Reserved-dc2626)](LICENSE)
 
 [🇬🇧 English version](README.en.md) · [⬇️ Скачать v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
 
@@ -140,4 +140,5 @@ dotnet test DeskCast.sln -c Release
 
 ## Лицензия
 
-MIT © [Артём Ефименко (owl-builds)](LICENSE)
+**All Rights Reserved (Source-Available)** © [Артём Ефименко (owl-builds)](LICENSE).  
+Исходный код открыт исключительно для ознакомления; копирование, использование, модификация и распространение кода без письменного разрешения автора запрещены.
