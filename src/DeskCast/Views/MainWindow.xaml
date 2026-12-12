@@ -27,23 +27,71 @@
             </Grid.ColumnDefinitions>
 
             <!-- Боковая панель навигации -->
-            <StackPanel Grid.Column="0" Margin="12,12,0,12">
-                <ui:Button x:Name="NavPresetsButton"
-                           HorizontalAlignment="Stretch"
-                           HorizontalContentAlignment="Left"
-                           Appearance="Primary"
-                           Icon="{ui:SymbolIcon WindowApps24}"
-                           Content="Пресеты"
-                           Margin="0,0,0,6"
-                           Click="NavPresetsButton_OnClick" />
-                <ui:Button x:Name="NavSettingsButton"
-                           HorizontalAlignment="Stretch"
-                           HorizontalContentAlignment="Left"
-                           Appearance="Transparent"
-                           Icon="{ui:SymbolIcon Settings24}"
-                           Content="Настройки"
-                           Click="NavSettingsButton_OnClick" />
-            </StackPanel>
+            <Grid Grid.Column="0" Margin="12,12,0,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0">
+                    <ui:Button x:Name="NavPresetsButton"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Left"
+                               Appearance="Primary"
+                               Icon="{ui:SymbolIcon WindowApps24}"
+                               Content="Пресеты"
+                               Margin="0,0,0,6"
+                               Click="NavPresetsButton_OnClick" />
+                    <ui:Button x:Name="NavSettingsButton"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Left"
+                               Appearance="Transparent"
+                               Icon="{ui:SymbolIcon Settings24}"
+                               Content="Настройки"
+                               Click="NavSettingsButton_OnClick" />
+                </StackPanel>
+
+                <StackPanel Grid.Row="1" Margin="0,8,0,0">
+                    <Grid x:Name="VersionFooterRow" Margin="4,0,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="VersionFooterText"
+                                   Grid.Column="0"
+                                   Text="v1.1.0"
+                                   FontSize="12"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0,0,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <ui:Button x:Name="CheckUpdatesButton"
+                                   Grid.Column="1"
+                                   Appearance="Transparent"
+                                   Padding="6"
+                                   ToolTip="Проверить обновления"
+                                   Click="CheckUpdatesButton_OnClick">
+                            <ui:SymbolIcon x:Name="CheckUpdatesIcon"
+                                           Symbol="ArrowSync16"
+                                           FontSize="15"
+                                           RenderTransformOrigin="0.5,0.5">
+                                <ui:SymbolIcon.RenderTransform>
+                                    <RotateTransform x:Name="CheckUpdatesIconRotate" Angle="0" />
+                                </ui:SymbolIcon.RenderTransform>
+                            </ui:SymbolIcon>
+                        </ui:Button>
+                    </Grid>
+                    <ui:Button x:Name="UpdateAvailableButton"
+                               Visibility="Collapsed"
+                               HorizontalAlignment="Stretch"
+                               HorizontalContentAlignment="Left"
+                               Appearance="Primary"
+                               Padding="10,7"
+                               FontSize="12"
+                               Icon="{ui:SymbolIcon ArrowDownload20}"
+                               Content="Обновить"
+                               Click="UpdateAvailableButton_OnClick" />
+                </StackPanel>
+            </Grid>
 
             <!-- Контент страниц -->
             <Frame x:Name="ContentFrame"

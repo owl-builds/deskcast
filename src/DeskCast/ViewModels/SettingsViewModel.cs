@@ -16,6 +16,11 @@ namespace DeskCast.ViewModels;
 public sealed record SnapModifierOption(SnapGridModifierKey Key, string Label);
 
 /// <summary>
+/// Вариант выбора интервала автоматической проверки обновлений.
+/// </summary>
+public sealed record UpdateIntervalOption(int Hours, string Label);
+
+/// <summary>
 /// Элемент палитры выбора цвета сетки привязки окон.
 /// </summary>
 public sealed partial class SnapColorSwatchViewModel : ObservableObject
@@ -55,7 +60,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ISmartSnapService _smartSnapService;
     private readonly ITitleButtonService _titleButtonService;
     private readonly IDisplayChangeMonitorService _displayChangeMonitorService;
+    private readonly IUpdateService _updateService;
     private readonly AppSettings _settings;
+    private UpdateInfo? _manualFoundUpdate;
     private bool _isInitializing = true;
 
     [ObservableProperty]
@@ -112,6 +119,36 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string _newExcludedProcessName = string.Empty;
 
+    [ObservableProperty]
+    private bool _autoCheckUpdatesEnabled;
+
+    [ObservableProperty]
+    private int _updateCheckIntervalHours;
+
+    [ObservableProperty]
+    private string _updateStatusText = "Проверка не выполнялась";
+
+    [ObservableProperty]
+    private bool _isCheckingUpdates;
+
+    [ObservableProperty]
+    private bool _hasUpdateAction;
+
+    [ObservableProperty]
+    private string _updateActionButtonText = string.Empty;
+
+    public string CurrentVersionText => $"Версия {_updateService.CurrentVersion}";
+
+    public IReadOnlyList<UpdateIntervalOption> UpdateIntervalOptions { get; } =
+    [
+        new(3, "Каждые 3 часа"),
+        new(6, "Каждые 6 часов"),
+        new(12, "Каждые 12 часов"),
+        new(24, "Раз в сутки")
+    ];
+
+    public event Action<UpdateInfo>? UpdateDialogRequested;
+
     public IReadOnlyList<SnapModifierOption> GridModifierOptions { get; } =
     [
         new(SnapGridModifierKey.Shift, "Shift"),
@@ -130,7 +167,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         MainViewModel mainViewModel,
         ISmartSnapService smartSnapService,
         ITitleButtonService titleButtonService,
-        IDisplayChangeMonitorService displayChangeMonitorService)
+        IDisplayChangeMonitorService displayChangeMonitorService,
+        IUpdateService updateService)
     {
         _storageService = storageService;
         _autostartService = autostartService;
@@ -138,6 +176,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _smartSnapService = smartSnapService;
         _titleButtonService = titleButtonService;
         _displayChangeMonitorService = displayChangeMonitorService;
+        _updateService = updateService;
         _settings = _storageService.LoadSettings();
 
         _startWithWindows = _autostartService.IsEnabled();
@@ -161,9 +200,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         _titleButtonEnabled = _settings.TitleButtonEnabled;
         _autoRestoreOnDisplayChange = _settings.AutoRestoreOnDisplayChange;
+        _autoCheckUpdatesEnabled = _settings.AutoCheckUpdatesEnabled;
+        _updateCheckIntervalHours = AppSettings.AllowedUpdateCheckIntervalsHours.Contains(_settings.UpdateCheckIntervalHours)
+            ? _settings.UpdateCheckIntervalHours
+            : 6;
         RefreshExcludedProcesses(_settings.TitleButtonExcludedProcesses);
 
         _titleButtonService.ExcludedProcessesChanged += OnExcludedProcessesChangedFromService;
+        _updateService.AvailableUpdateChanged += OnAvailableUpdateChanged;
+        SyncUpdateStateFromService();
         _isInitializing = false;
     }
 
@@ -367,6 +412,110 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.AutoRestoreOnDisplayChange = value;
         _storageService.SaveSettings(_settings);
         _displayChangeMonitorService.ReloadSettings(_settings);
+    }
+
+    partial void OnAutoCheckUpdatesEnabledChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _settings.AutoCheckUpdatesEnabled = value;
+        _storageService.SaveSettings(_settings);
+        _updateService.ReloadSettings(_settings);
+    }
+
+    partial void OnUpdateCheckIntervalHoursChanged(int value)
+    {
+        if (_isInitializing) return;
+        int normalized = AppSettings.AllowedUpdateCheckIntervalsHours.Contains(value) ? value : 6;
+        _settings.UpdateCheckIntervalHours = normalized;
+        _storageService.SaveSettings(_settings);
+        _updateService.ReloadSettings(_settings);
+    }
+
+    [RelayCommand]
+    private async Task CheckForUpdatesAsync()
+    {
+        if (IsCheckingUpdates)
+        {
+            return;
+        }
+
+        IsCheckingUpdates = true;
+        UpdateStatusText = "Проверка...";
+
+        try
+        {
+            UpdateCheckResult result = await _updateService.CheckForUpdatesAsync(isManual: true);
+            switch (result.Status)
+            {
+                case UpdateCheckStatus.UpdateAvailable when result.Update is not null:
+                    _manualFoundUpdate = result.Update;
+                    UpdateStatusText = $"Доступна версия {result.Update.Version}";
+                    HasUpdateAction = true;
+                    UpdateActionButtonText = $"Обновить до {result.Update.DisplayVersion}";
+                    break;
+                case UpdateCheckStatus.UpToDate:
+                case UpdateCheckStatus.NotModified:
+                    _manualFoundUpdate = null;
+                    UpdateStatusText = "Установлена актуальная версия";
+                    HasUpdateAction = false;
+                    UpdateActionButtonText = string.Empty;
+                    break;
+                default:
+                    UpdateStatusText = result.ErrorMessage ?? "Не удалось проверить обновления";
+                    break;
+            }
+        }
+        finally
+        {
+            IsCheckingUpdates = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenUpdateDialog()
+    {
+        UpdateInfo? target = _manualFoundUpdate ?? _updateService.AvailableUpdate;
+        if (target is not null)
+        {
+            UpdateDialogRequested?.Invoke(target);
+        }
+    }
+
+    private void OnAvailableUpdateChanged()
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(SyncUpdateStateFromService);
+    }
+
+    private void SyncUpdateStateFromService()
+    {
+        UpdateInfo? available = _updateService.AvailableUpdate;
+        if (available is not null && _updateService.HasVisibleUpdate)
+        {
+            _manualFoundUpdate = available;
+            UpdateStatusText = $"Доступна версия {available.Version}";
+            HasUpdateAction = true;
+            UpdateActionButtonText = $"Обновить до {available.DisplayVersion}";
+        }
+        else if (available is null)
+        {
+            _manualFoundUpdate = null;
+            HasUpdateAction = false;
+            UpdateActionButtonText = string.Empty;
+            if (!IsCheckingUpdates && UpdateStatusText.StartsWith("Доступна версия", StringComparison.Ordinal))
+            {
+                UpdateStatusText = "Установлена актуальная версия";
+            }
+        }
+        else
+        {
+            // Версия пропущена пользователем, но при ручной проверке _manualFoundUpdate остаётся доступным.
+            HasUpdateAction = false;
+            UpdateActionButtonText = string.Empty;
+            if (!IsCheckingUpdates)
+            {
+                UpdateStatusText = "Установлена актуальная версия";
+            }
+        }
     }
 
     [RelayCommand]

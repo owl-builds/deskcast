@@ -1,6 +1,5 @@
 ﻿param(
-    [string]$Version = "",
-    [switch]$IncludeLite
+    [string]$Version = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,7 +27,6 @@ try {
 
     $OutputDir = Join-Path $PublishRoot "v$Version"
     $StandaloneStaging = Join-Path $StagingRoot "standalone"
-    $LiteStaging = Join-Path $StagingRoot "lite"
 
     Write-Host "=== DeskCast Release Build (v$Version) ===" -ForegroundColor Cyan
 
@@ -60,40 +58,16 @@ try {
         throw "Expected standalone executable not found: $StandaloneSrc"
     }
 
-    $StandaloneTarget = Join-Path $OutputDir "DeskCast-v$Version-win-x64.exe"
+    $StandaloneTarget = Join-Path $OutputDir "DeskCast.exe"
     Move-Item -Path $StandaloneSrc -Destination $StandaloneTarget -Force
     $StandaloneHash = (Get-FileHash -Path $StandaloneTarget -Algorithm SHA256).Hash.ToUpperInvariant()
     $StandaloneInfo = Get-Item $StandaloneTarget
     $StandaloneMb = [math]::Round($StandaloneInfo.Length / 1MB, 2)
 
-    if ($IncludeLite) {
-        New-Item -Path $LiteStaging -ItemType Directory -Force | Out-Null
-        Write-Host "[+] Publishing optional Lite single-file win-x64..." -ForegroundColor Yellow
-        dotnet publish "src\DeskCast\DeskCast.csproj" -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o $LiteStaging
-        if ($LASTEXITCODE -ne 0) {
-            throw "Lite dotnet publish failed with exit code $LASTEXITCODE."
-        }
-
-        $LiteSrc = Join-Path $LiteStaging "DeskCast.exe"
-        if (-not (Test-Path $LiteSrc)) {
-            throw "Expected lite executable not found: $LiteSrc"
-        }
-
-        $LiteTarget = Join-Path $OutputDir "DeskCast-v$Version-win-x64-lite.exe"
-        Move-Item -Path $LiteSrc -Destination $LiteTarget -Force
-        $LiteHash = (Get-FileHash -Path $LiteTarget -Algorithm SHA256).Hash.ToUpperInvariant()
-        $LiteInfo = Get-Item $LiteTarget
-        $LiteMb = [math]::Round($LiteInfo.Length / 1MB, 2)
-    }
-
     Write-Host ""
     Write-Host "=== Release Artifacts Ready: $OutputDir ===" -ForegroundColor Green
-    Write-Host "Main:    $($StandaloneInfo.Name) | $StandaloneMb MB ($($StandaloneInfo.Length) bytes)" -ForegroundColor Green
+    Write-Host "File:    $($StandaloneInfo.Name) | $StandaloneMb MB ($($StandaloneInfo.Length) bytes)" -ForegroundColor Green
     Write-Host "SHA-256: $StandaloneHash"
-    if ($IncludeLite) {
-        Write-Host "Lite:    $($LiteInfo.Name) | $LiteMb MB ($($LiteInfo.Length) bytes)" -ForegroundColor Green
-        Write-Host "SHA-256: $LiteHash"
-    }
 }
 finally {
     if (Test-Path $StagingRoot) {

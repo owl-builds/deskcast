@@ -744,6 +744,89 @@
                                            Command="{Binding OpenDataFolderCommand}" />
                             </Grid>
                         </Border>
+
+                        <Border Height="1"
+                                Margin="0,12,0,12"
+                                Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+
+                        <Border Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                        <TextBlock Text="Обновления программы"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                                            <TextBlock Text="{Binding CurrentVersionText}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text=" · "
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{Binding UpdateStatusText}"
+                                                       FontSize="12"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1"
+                                                Orientation="Horizontal"
+                                                VerticalAlignment="Center">
+                                        <ui:Button Appearance="Primary"
+                                                   Icon="{ui:SymbolIcon ArrowDownload20}"
+                                                   Content="{Binding UpdateActionButtonText}"
+                                                   Command="{Binding OpenUpdateDialogCommand}"
+                                                   Visibility="{Binding HasUpdateAction, Converter={StaticResource BoolToVisibility}}"
+                                                   Margin="0,0,8,0" />
+                                        <ui:Button Appearance="Secondary"
+                                                   Content="Проверить сейчас"
+                                                   Command="{Binding CheckForUpdatesCommand}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                        <TextBlock Text="Проверять обновления автоматически"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="Тихо проверяет наличие новых версий на GitHub. Файл обновления скачивается только после вашего подтверждения."
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                    <ui:ToggleSwitch Grid.Column="1"
+                                                     VerticalAlignment="Center"
+                                                     IsChecked="{Binding AutoCheckUpdatesEnabled, Mode=TwoWay}" />
+                                </Grid>
+
+                                <Grid IsEnabled="{Binding AutoCheckUpdatesEnabled}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="170" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="Частота проверки"
+                                               VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <ComboBox Grid.Column="1"
+                                              ItemsSource="{Binding UpdateIntervalOptions}"
+                                              DisplayMemberPath="Label"
+                                              SelectedValuePath="Hours"
+                                              SelectedValue="{Binding UpdateCheckIntervalHours, Mode=TwoWay}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </StackPanel>
             </ui:Card>

@@ -5,12 +5,12 @@
 **Лёгкая нативная desktop-утилита для Windows 10/11 (x64), работающая в системном трее: пресеты раскладок окон, Smart Snap с поддержкой вертикальных мониторов, кнопка переноса окна в заголовке и переключение аудиовыхода.**
 
 [![CI](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml/badge.svg)](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml)
-[![Релиз v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
+[![Релиз v1.1.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=%D1%80%D0%B5%D0%BB%D0%B8%D0%B7&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0%20Windows%20x64-512BD4)](https://dotnet.microsoft.com/)
-[![Тесты](https://img.shields.io/badge/xUnit-105%2F105%20%D0%BF%D1%80%D0%BE%D0%B9%D0%B4%D0%B5%D0%BD%D0%BE-16a34a)](#сборка-и-тесты)
+[![Тесты](https://img.shields.io/badge/xUnit-122%2F122%20%D0%BF%D1%80%D0%BE%D0%B9%D0%B4%D0%B5%D0%BD%D0%BE-16a34a)](#сборка-и-тесты)
 [![Лицензия: All Rights Reserved](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-All%20Rights%20Reserved-dc2626)](LICENSE)
 
-[🇬🇧 English version](README.en.md) · [⬇️ Скачать v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
+[🇬🇧 English version](README.en.md) · [⬇️ Скачать v1.1.0](https://github.com/owl-builds/deskcast/releases/latest)
 
 </div>
 
@@ -34,8 +34,8 @@
 
 - **ОС:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
 - **Зависимости:** не требуются (`.NET 8` уже встроен в сборку)
-- **Сборка:** скачайте однофайловый `DeskCast-v1.0.0-win-x64.exe` (~70.57 MB) со страницы [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) — установка не требуется.
-- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `79491DC269492AF31E1DFCF6B8C4C48925746E1D4900DC2DA1D29654DF215B5B`
+- **Сборка:** скачайте однофайловый `DeskCast.exe` (~70.59 МБ) со страницы [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) — установка не требуется (встроено автообновление в один клик).
+- **SHA-256 (`DeskCast.exe`):** `721C044DF78C98558BAC13544862E7948E0481F8E7B4942D925CD77EE7066B7B`
 
 ---
 
@@ -116,30 +116,18 @@ flowchart TB
 - **Безопасность и стабильность:**
   - Никаких DLL-инъекций — только штатные Win32/COM API, изолированные в `Core/Native/`.
   - Корректная обработка UIPI (окна с правами администратора безопасно пропускаются) и зависших окон (`IsHungAppWindow` / `SendMessageTimeoutW`).
-- **Локальное хранение и приватность:** полностью офлайн, без телеметрии; настройки и пресеты хранятся в `%AppData%\DeskCast\` в читаемом JSON.
+- **Локальное хранение и приватность:** без телеметрии и сбора данных; единственный сетевой запрос — опциональная проверка обновлений на GitHub (отключается в «Расширенных настройках»); настройки и пресеты хранятся локально в `%AppData%\DeskCast\` в читаемом JSON.
 
 ---
 
 ## Сборка и тесты
 
 ```powershell
-# Запуск всех 105 unit-тестов (xUnit)
+# Запуск всех 122 unit-тестов (xUnit)
 dotnet test DeskCast.sln -c Release
 
-# Автономная однофайловая релизная сборка publish\v<Version>\DeskCast-v<Version>-win-x64.exe
+# Автономная однофайловая релизная сборка publish\v<Version>\DeskCast.exe
 .\build-release.ps1
-```
-
-### Компактная сборка (Lite, ~6 МБ)
-
-Если у вас уже установлен [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0), компактную однофайловую версию можно собрать локально:
-
-```powershell
-# Сборка автономной + компактной (Lite) версии
-.\build-release.ps1 -IncludeLite
-
-# Или напрямую только Lite (~6 МБ, требует .NET 8 Desktop Runtime x64)
-dotnet publish src\DeskCast\DeskCast.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o publish\lite
 ```
 
 ### Известные ограничения

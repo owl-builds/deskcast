@@ -252,6 +252,31 @@ public sealed class StorageSerializationTests : IDisposable
         AppSettings loadedSettings = storage.LoadSettings();
         Assert.Null(loadedSettings.LastAppliedPresetId);
         Assert.False(loadedSettings.AutoRestoreOnDisplayChange);
+        Assert.True(loadedSettings.AutoCheckUpdatesEnabled);
+        Assert.Equal(6, loadedSettings.UpdateCheckIntervalHours);
+        Assert.Null(loadedSettings.LastNotifiedUpdateVersion);
+        Assert.Null(loadedSettings.SkippedUpdateVersion);
+        Assert.Null(loadedSettings.UpdateCheckETag);
+    }
+
+    [Fact]
+    public void LoadSettings_InvalidUpdateInterval_NormalizesToDefault6Hours()
+    {
+        var logger = new AppLogger(_tempDir);
+        var storage = new StorageService(logger, _tempDir);
+
+        string json = """
+            {
+              "schemaVersion": 1,
+              "autoCheckUpdatesEnabled": false,
+              "updateCheckIntervalHours": 99
+            }
+            """;
+        File.WriteAllText(Path.Combine(_tempDir, "settings.json"), json);
+
+        AppSettings loaded = storage.LoadSettings();
+        Assert.False(loaded.AutoCheckUpdatesEnabled);
+        Assert.Equal(6, loaded.UpdateCheckIntervalHours);
     }
 
     public void Dispose()

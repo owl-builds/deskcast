@@ -35,6 +35,15 @@ public sealed class AppSettings
     public Guid? LastAppliedPresetId { get; set; }
     public bool AutoRestoreOnDisplayChange { get; set; }
 
+    // Настройки автообновления (v1.1.0).
+    public static readonly int[] AllowedUpdateCheckIntervalsHours = [3, 6, 12, 24];
+
+    public bool AutoCheckUpdatesEnabled { get; set; } = true;
+    public int UpdateCheckIntervalHours { get; set; } = 6;
+    public string? LastNotifiedUpdateVersion { get; set; }
+    public string? SkippedUpdateVersion { get; set; }
+    public string? UpdateCheckETag { get; set; }
+
     public SnapGridOptions CreateSnapGridOptions() => new(
         SmartSnapShowFullScreen,
         SmartSnapShowHalves,

@@ -57,6 +57,11 @@ public sealed class StorageService : IStorageService
 
         settings.TitleButtonExcludedProcesses ??= [];
 
+        if (!AppSettings.AllowedUpdateCheckIntervalsHours.Contains(settings.UpdateCheckIntervalHours))
+        {
+            settings.UpdateCheckIntervalHours = 6;
+        }
+
         return settings;
     }
 

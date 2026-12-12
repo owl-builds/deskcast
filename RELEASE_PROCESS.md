@@ -35,9 +35,8 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Version "X.Y.Z"
    dotnet publish "src\DeskCast\DeskCast.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none
    ```
    - Итоговый файл в `publish\v<Version>\`:
-     - `DeskCast-v<Version>-win-x64.exe` (~70 МБ)
+     - `DeskCast.exe` (~70 МБ, единое постоянное имя без версии для корректного автообновления на месте без поломки ярлыков и автозагрузки)
    - Отдельный `.sha256` файл не создаётся (GitHub Releases автоматически отображает `sha256` у каждого ассета, а также хеш указывается в тексте релиза).
-   - Для локальной сборки компактной версии (~6 МБ, требует `.NET 8 Desktop Runtime x64`) предусмотрен необязательный флаг `-IncludeLite`, но в GitHub Releases Assets загружается только основной автономный `.exe`.
 
 > **Важно:** категорически запрещено включать `-p:PublishTrimmed=true` для WPF-проекта — тримминг ломает XAML, рефлексию и привязки данных (bindings) в рантайме.
 
@@ -49,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1 -Version "X.Y.Z"
 
 ```powershell
 gh release create vX.Y.Z `
-  "publish\vX.Y.Z\DeskCast-vX.Y.Z-win-x64.exe" `
+  "publish\vX.Y.Z\DeskCast.exe" `
   --title "DeskCast vX.Y.Z" `
   --notes-file ".temp\release-notes-vX.Y.Z.md"
 ```
@@ -68,7 +67,7 @@ gh release create vX.Y.Z `
 Краткое описание релиза (1–2 предложения).
 
 ### Скачивание
-- **`DeskCast-vX.Y.Z-win-x64.exe`** (~XX.XX МБ) — автономный однофайловый выпуск: всё уже внутри, запускается сразу на Windows 10/11 (x64) без установки `.NET`.
+- **`DeskCast.exe`** (~XX.XX МБ) — автономный однофайловый выпуск: всё уже внутри, запускается сразу на Windows 10/11 (x64) без установки `.NET`.
 
 ### Основные возможности / Что нового
 - Список изменений и ключевых функций простым языком.
@@ -77,10 +76,10 @@ gh release create vX.Y.Z `
 ### Важно перед первым запуском
 - **Предупреждение Windows SmartScreen:** `.exe` пока не имеет платной цифровой подписи, поэтому Windows может показать экран «Система Windows защитила ваш компьютер» — нажмите **«Подробнее» → «Выполнить в любом случае»**. Весь исходный код открыт в этом репозитории, а целостность файла можно проверить по SHA-256 ниже.
 - **Окна от имени администратора:** если часть программ (например, Диспетчер задач или некоторые игры/лаунчеры) запущены с правами администратора, Windows не позволяет обычной программе их перемещать — DeskCast безопасно их пропустит. Чтобы управлять и ими, запустите DeskCast от имени администратора.
-- **Совместимость:** Windows 10 / 11 (64-bit). Работает полностью офлайн, настройки и пресеты хранятся локально в `%AppData%\DeskCast\`.
+- **Совместимость и приватность:** Windows 10 / 11 (64-bit). Настройки и пресеты хранятся локально в `%AppData%\DeskCast\`. Без телеметрии; единственный сетевой запрос — опциональная проверка обновлений на GitHub (отключается в настройках).
 
 ### Проверка и контрольная сумма
 - **Тесты:** N/N xUnit-тестов пройдено (Release)
-- **Файл:** `DeskCast-vX.Y.Z-win-x64.exe` (XX.XX MB, без установки .NET)
+- **Файл:** `DeskCast.exe` (XX.XX MB, без установки .NET)
 - **SHA-256:** `<SHA256>`
 ```

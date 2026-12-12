@@ -5,12 +5,12 @@
 **Lightweight native Windows 10/11 (x64) tray utility for multi-monitor workspace presets, Smart Snap zone grids, one-click titlebar monitor transfer, and per-preset audio switching.**
 
 [![CI](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml/badge.svg)](https://github.com/owl-builds/deskcast/actions/workflows/ci.yml)
-[![Release v1.0.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=release&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
+[![Release v1.1.0](https://img.shields.io/github/v/release/owl-builds/deskcast?label=release&color=2563eb)](https://github.com/owl-builds/deskcast/releases/latest)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0%20Windows%20x64-512BD4)](https://dotnet.microsoft.com/)
-[![Tests](https://img.shields.io/badge/xUnit%20Tests-105%2F105%20passed-16a34a)](#build--tests)
+[![Tests](https://img.shields.io/badge/xUnit%20Tests-122%2F122%20passed-16a34a)](#build--tests)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-dc2626)](LICENSE)
 
-[🇷🇺 Русская версия (основная)](README.md) · [⬇️ Download v1.0.0](https://github.com/owl-builds/deskcast/releases/latest)
+[🇷🇺 Русская версия (основная)](README.md) · [⬇️ Download v1.1.0](https://github.com/owl-builds/deskcast/releases/latest)
 
 </div>
 
@@ -34,8 +34,8 @@
 
 - **OS:** Windows 10 / Windows 11 (x64), Per-Monitor DPI Aware v2
 - **Runtime:** None required (self-contained `.NET 8` single-file binary)
-- **Binary:** Download `DeskCast-v1.0.0-win-x64.exe` (~70.57 MB single-file) from [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) and run it—no installer required.
-- **SHA-256 (`DeskCast-v1.0.0-win-x64.exe`):** `79491DC269492AF31E1DFCF6B8C4C48925746E1D4900DC2DA1D29654DF215B5B`
+- **Binary:** Download `DeskCast.exe` (~70.59 MB single-file) from [GitHub Releases](https://github.com/owl-builds/deskcast/releases/latest) and run it—no installer required (includes built-in one-click auto-updater).
+- **SHA-256 (`DeskCast.exe`):** `721C044DF78C98558BAC13544862E7948E0481F8E7B4942D925CD77EE7066B7B`
 
 ---
 
@@ -67,7 +67,7 @@ flowchart TB
     UI["Presentation Layer (WPF + WPF-UI 3.0.5 Mica)<br/>MainWindow · MonitorMinimapControl · QuickSwitcherWindow · SnapOverlayWindow · TitleButtonWindow"]
     SRV["Application Services & Math (DeskCast.Core)<br/>PresetApplier · WindowMatcher · SnapZoneCalculator · WindowRectMath · AudioDeviceService · DisplayChangeMonitorService"]
     NAT["Isolated Win32 / COM Layer (Core/Native/)<br/>DwmGetWindowAttribute · 2-pass SetWindowPos (DPI v2) · SetWinEventHook · IShellWindows · PEB · Core Audio IPolicyConfig"]
-    DATA["Local Offline Storage (%AppData%\\DeskCast\\)<br/>presets.json · settings.json · Import/Export · Zero Telemetry"]
+    DATA["Local Storage (%AppData%\\DeskCast\\)<br/>presets.json · settings.json · Import/Export · Zero Telemetry"]
 
     UI --> SRV --> NAT --> DATA
 ```
@@ -77,18 +77,6 @@ flowchart TB
 ```powershell
 dotnet test DeskCast.sln -c Release
 .\build-release.ps1
-```
-
-### Compact Build (Lite, ~6 MB)
-
-If you already have [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) installed, you can build the compact framework-dependent binary locally:
-
-```powershell
-# Build both standalone and lite binaries
-.\build-release.ps1 -IncludeLite
-
-# Or build only Lite directly (~6 MB, requires .NET 8 Desktop Runtime x64)
-dotnet publish src\DeskCast\DeskCast.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o publish\lite
 ```
 
 ## License

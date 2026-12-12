@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -27,6 +28,7 @@ public partial class App : Application
     private ServiceProvider? _serviceProvider;
     private IAppLogger? _logger;
     private bool _isStartupCompleted;
+    private bool _preparedForUpdateRestart;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -36,12 +38,12 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnCurrentDomainUnhandledException;
 
+        bool isUpdated = e.Args.Any(a => string.Equals(a, "--updated", StringComparison.OrdinalIgnoreCase));
+        bool hasMinimizedArg = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
+
         try
         {
-            _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
-            _ownsMutex = createdNew;
-
-            if (!createdNew)
+            if (!AcquireSingleInstanceMutex(waitForRelease: isUpdated))
             {
                 _logger.Info("Обнаружен уже запущенный экземпляр DeskCast. Передаём сигнал активации.");
                 if (EventWaitHandle.TryOpenExisting(ActivateEventName, out EventWaitHandle? existingEvent))
@@ -60,7 +62,9 @@ public partial class App : Application
                 return;
             }
 
-            _logger.Info("Запуск DeskCast...");
+            _logger.Info($"Запуск DeskCast (isUpdated={isUpdated})...");
+
+            CleanupUpdateArtifactsInBackground(Environment.ProcessPath, _logger);
 
             ApplicationThemeManager.Apply(ApplicationTheme.Dark, WindowBackdropType.Mica, updateAccent: false);
             ApplicationAccentColorManager.Apply(Color.FromRgb(0x25, 0x63, 0xEB), ApplicationTheme.Dark);
@@ -72,12 +76,11 @@ public partial class App : Application
             var storage = _serviceProvider.GetRequiredService<IStorageService>();
             var settings = storage.LoadSettings();
 
-            bool hasMinimizedArg = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
             bool startMinimized = hasMinimizedArg && settings.StartMinimizedToTray;
 
             var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
-            mainWindow.InitializeAfterStartup(startMinimized);
+            mainWindow.InitializeAfterStartup(startMinimized, isUpdated);
 
             RegisterSingleInstanceActivation(mainWindow);
             _isStartupCompleted = true;
@@ -95,7 +98,114 @@ public partial class App : Application
         }
     }
 
+    /// <summary>
+    /// Останавливает фоновые сервисы и освобождает Single-Instance Mutex перед перезапуском после автообновления.
+    /// Должен вызываться на UI-потоке.
+    /// </summary>
+    public void PrepareForUpdateRestart()
+    {
+        if (_preparedForUpdateRestart)
+        {
+            return;
+        }
+
+        _preparedForUpdateRestart = true;
+        _logger?.Info("Подготовка к перезапуску после обновления: остановка сервисов и освобождение Mutex.");
+        ReleaseResourcesForExit();
+    }
+
+    private bool AcquireSingleInstanceMutex(bool waitForRelease)
+    {
+        _singleInstanceMutex = new Mutex(initiallyOwned: true, MutexName, out bool createdNew);
+        _ownsMutex = createdNew;
+        if (createdNew)
+        {
+            return true;
+        }
+
+        if (!waitForRelease)
+        {
+            return false;
+        }
+
+        // После самозамены старый процесс может завершаться ещё 1-2 секунды.
+        var deadline = Environment.TickCount64 + 5000;
+        while (Environment.TickCount64 < deadline)
+        {
+            try
+            {
+                if (_singleInstanceMutex.WaitOne(150))
+                {
+                    _ownsMutex = true;
+                    return true;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                _ownsMutex = true;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void CleanupUpdateArtifactsInBackground(string? processPath, IAppLogger logger)
+    {
+        if (string.IsNullOrWhiteSpace(processPath))
+        {
+            return;
+        }
+
+        string oldPath = processPath + ".old";
+        string newPath = processPath + ".new";
+
+        _ = Task.Run(async () =>
+        {
+            if (File.Exists(newPath))
+            {
+                try
+                {
+                    File.Delete(newPath);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn($"Не удалось удалить осиротевший файл обновления {Path.GetFileName(newPath)}: {ex.Message}");
+                }
+            }
+
+            if (!File.Exists(oldPath))
+            {
+                return;
+            }
+
+            for (int attempt = 0; attempt < 15; attempt++)
+            {
+                try
+                {
+                    File.Delete(oldPath);
+                    logger.Info("Предыдущая версия исполняемого файла (.old) успешно удалена.");
+                    return;
+                }
+                catch (Exception) when (attempt < 14)
+                {
+                    await Task.Delay(200).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    logger.Warn($"Не удалось удалить {Path.GetFileName(oldPath)}: {ex.Message}");
+                }
+            }
+        });
+    }
+
     protected override void OnExit(ExitEventArgs e)
+    {
+        ReleaseResourcesForExit();
+        base.OnExit(e);
+    }
+
+    private void ReleaseResourcesForExit()
     {
         _activateWaitHandle?.Unregister(null);
         _activateWaitHandle = null;
@@ -104,6 +214,8 @@ public partial class App : Application
 
         if (_serviceProvider is not null)
         {
+            _serviceProvider.GetService<IUpdateService>()?.Dispose();
+            _serviceProvider.GetService<ITrayNotificationService>()?.Dispose();
             _serviceProvider.GetService<IDisplayChangeMonitorService>()?.Dispose();
             _serviceProvider.GetService<ITitleButtonService>()?.Dispose();
             _serviceProvider.GetService<ISmartSnapService>()?.Dispose();
@@ -118,15 +230,21 @@ public partial class App : Application
         {
             if (_ownsMutex)
             {
-                _singleInstanceMutex.ReleaseMutex();
+                try
+                {
+                    _singleInstanceMutex.ReleaseMutex();
+                }
+                catch (ApplicationException ex)
+                {
+                    _logger?.Warn($"Не удалось освободить SingleInstanceMutex: {ex.Message}");
+                }
+
                 _ownsMutex = false;
             }
 
             _singleInstanceMutex.Dispose();
             _singleInstanceMutex = null;
         }
-
-        base.OnExit(e);
     }
 
     private void RegisterSingleInstanceActivation(MainWindow mainWindow)
@@ -165,6 +283,8 @@ public partial class App : Application
         services.AddSingleton<ISmartSnapService, SmartSnapService>();
         services.AddSingleton<ITitleButtonService, TitleButtonService>();
         services.AddSingleton<IDisplayChangeMonitorService, DisplayChangeMonitorService>();
+        services.AddSingleton<ITrayNotificationService, TrayNotificationService>();
+        services.AddSingleton<IUpdateService, UpdateService>();
         services.AddSingleton<IIconService, IconService>();
 
         services.AddSingleton<SnapOverlayWindow>();

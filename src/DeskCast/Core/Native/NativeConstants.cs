@@ -119,4 +119,23 @@ internal static class NativeConstants
 
     public const uint SIGDN_FILESYSPATH = 0x80058000;
     public const uint SIGDN_DESKTOPABSOLUTEPARSING = 0x80028000;
+
+    // --- Системный трей и всплывающие уведомления (Shell_NotifyIconW) ---
+
+    public const uint NIM_ADD = 0x00000000;
+    public const uint NIM_MODIFY = 0x00000001;
+    public const uint NIM_DELETE = 0x00000002;
+
+    public const uint NIF_MESSAGE = 0x00000001;
+    public const uint NIF_ICON = 0x00000002;
+    public const uint NIF_TIP = 0x00000004;
+    public const uint NIF_INFO = 0x00000010;
+
+    public const uint NIIF_INFO = 0x00000001;
+    public const uint NIIF_NOSOUND = 0x00000010;
+
+    public const uint WM_APP = 0x8000;
+    public const int NIN_BALLOONHIDE = 0x0403;
+    public const int NIN_BALLOONTIMEOUT = 0x0404;
+    public const int NIN_BALLOONUSERCLICK = 0x0405;
 }

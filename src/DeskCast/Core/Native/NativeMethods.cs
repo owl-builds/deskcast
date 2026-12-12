@@ -289,6 +289,18 @@ internal static class NativeMethods
     [DllImport(Shell32)]
     public static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE pquns);
 
+    [DllImport(Shell32, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+
+    [DllImport(Shell32, CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconExW(
+        string lpszFile,
+        int nIconIndex,
+        out nint phiconLarge,
+        out nint phiconSmall,
+        uint nIcons);
+
     // --- GDI ---
 
     [DllImport(Gdi32)]
