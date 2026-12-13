@@ -1,0 +1,37 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Миникарта мониторов и окон (Тёмная тема) -->
+    <SolidColorBrush x:Key="MinimapCanvasBackgroundBrush" Color="#FF11141C" />
+    <SolidColorBrush x:Key="MinimapMonitorBodyBrush" Color="#FF161922" />
+    <SolidColorBrush x:Key="MinimapMonitorBorderBrush" Color="#FF333B4F" />
+    <SolidColorBrush x:Key="MinimapMonitorPrimaryBorderBrush" Color="#FF475569" />
+    <SolidColorBrush x:Key="MinimapTaskbarBrush" Color="#882A3244" />
+    <SolidColorBrush x:Key="MinimapMonitorLabelBrush" Color="#CC9CA3AF" />
+
+    <SolidColorBrush x:Key="MinimapWindowNormalBackgroundBrush" Color="#EA1F2937" />
+    <SolidColorBrush x:Key="MinimapWindowHoverBackgroundBrush" Color="#F5273549" />
+    <SolidColorBrush x:Key="MinimapWindowSelectedBackgroundBrush" Color="#F51E3A5F" />
+    <SolidColorBrush x:Key="MinimapWindowDisabledBackgroundBrush" Color="#88181E29" />
+
+    <SolidColorBrush x:Key="MinimapWindowNormalBorderBrush" Color="#FF4B5563" />
+    <SolidColorBrush x:Key="MinimapWindowHoverBorderBrush" Color="#FF60A5FA" />
+    <SolidColorBrush x:Key="MinimapWindowSelectedBorderBrush" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="MinimapWindowDisabledBorderBrush" Color="#BB64748B" />
+
+    <SolidColorBrush x:Key="MinimapWindowTitleBrush" Color="#FFF3F4F6" />
+    <SolidColorBrush x:Key="MinimapWindowSubtitleBrush" Color="#CC9CA3AF" />
+
+    <!-- Оверлеи, статусы и маркеры -->
+    <SolidColorBrush x:Key="QuickSwitcherSurfaceBrush" Color="#F51B1F2A" />
+    <SolidColorBrush x:Key="DeskCastErrorTextBrush" Color="#FFFF6B6B" />
+    <SolidColorBrush x:Key="ColorSwatchSelectedBorderBrush" Color="#FFFFFFFF" />
+
+    <!-- Стартовые акцентные кисти (перезаписываются ThemeService при применении акцента) -->
+    <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF1D4ED8" />
+    <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#FF1E40AF" />
+    <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
+</ResourceDictionary>

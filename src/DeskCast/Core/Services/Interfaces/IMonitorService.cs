@@ -8,4 +8,5 @@ public interface IMonitorService
     WindowRect GetVirtualScreenBounds();
     MonitorInfo? GetMonitorForWindow(nint hwnd);
     MonitorInfo? GetMonitorAtPoint(int x, int y);
+    void InvalidateCache();
 }

@@ -6,16 +6,72 @@ using System.Windows.Media;
 using DeskCast.Core.Models;
 using DeskCast.Core.Native;
 using DeskCast.Core.Services;
+using DeskCast.Core.Services.Interfaces;
 
 namespace DeskCast.Views;
 
 /// <summary>
 /// Полупрозрачный click-through оверлей для подсветки зон привязки и сетки зон.
 /// </summary>
-public partial class SnapOverlayWindow : Window
+public partial class SnapOverlayWindow : Window, ISnapOverlayView
 {
+    private enum ActiveOverlayMode
+    {
+        None,
+        EdgePreview,
+        ShiftGrid
+    }
+
+    private sealed class GridTileVisual(SnapZoneKind kind, Border border)
+    {
+        public SnapZoneKind Kind { get; } = kind;
+        public Border Border { get; } = border;
+    }
+
+    private static readonly SolidColorBrush HintTextBrush = CreateFrozenBrush(Color.FromArgb(0xEB, 0xF1, 0xF5, 0xF9));
+    private static readonly SolidColorBrush HintBgBrush = CreateFrozenBrush(Color.FromArgb(0xB8, 0x11, 0x16, 0x22));
+    private static readonly SolidColorBrush HintBorderBrush = CreateFrozenBrush(Color.FromArgb(0x66, 0x94, 0xA3, 0xB8));
+    private static readonly SolidColorBrush FallbackTitleBrush = CreateFrozenBrush(Colors.White);
+    private static readonly Thickness NormalTileThickness = new(1.5);
+    private static readonly Thickness HoverTileThickness = new(2.5);
+    private static readonly Thickness EdgePreviewThickness = new(2.5);
+    private static readonly Thickness TargetPreviewThickness = new(2.0);
+    private static readonly CornerRadius ZoneCornerRadius = new(10);
+
     private bool _allowClose;
     private nint _hwnd;
+
+    // Кэш drag-сессии: исключает повторное чтение реестра DWM, пересоздание кистей и пересборку Canvas.
+    private ActiveOverlayMode _activeMode = ActiveOverlayMode.None;
+    private string _positionedMonitorKey = string.Empty;
+    private double _positionedScale = 1.0;
+    private string _gridMonitorKey = string.Empty;
+    private string? _sessionAccentHex;
+    private Color _sessionAccentColor;
+    private double _sessionOpacity = -1;
+
+    private Brush? _backdropBrush;
+    private Brush? _edgeFillBrush;
+    private Brush? _accentBorderBrush;
+    private Brush? _targetPreviewFillBrush;
+    private Brush? _normalTileBg;
+    private Brush? _normalTileBorder;
+    private Brush? _hoverTileBg;
+    private Brush? _hoverTileBorder;
+
+    private Border? _edgeBorder;
+    private TextBlock? _edgeTitleText;
+
+    private Border? _gridBackdrop;
+    private Border? _gridTargetPreview;
+    private readonly List<GridTileVisual> _gridTileVisuals = [];
+    private readonly Dictionary<SnapZoneKind, GridTileVisual> _gridTileByKind = [];
+    private Border? _hintBadge;
+    private TextBlock? _hintText;
+    private string _lastModifierLabel = string.Empty;
+    private SnapZoneKind? _lastHoveredKind;
+    private GridTileVisual? _lastHoveredVisual;
+    private bool _hasLastHoveredState;
 
     public nint Handle => _hwnd;
 
@@ -30,12 +86,7 @@ public partial class SnapOverlayWindow : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         if (_hwnd != nint.Zero)
         {
-            long exStyle = NativeMethods.GetWindowLongPtrW(_hwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-            exStyle |= NativeConstants.WS_EX_NOACTIVATE
-                     | NativeConstants.WS_EX_TRANSPARENT
-                     | NativeConstants.WS_EX_TOOLWINDOW
-                     | NativeConstants.WS_EX_TOPMOST;
-            NativeMethods.SetWindowLongPtrW(_hwnd, NativeConstants.GWL_EXSTYLE, (nint)exStyle);
+            NativeWindowOverlayHelper.ApplyClickThroughTopmostStyle(_hwnd);
         }
     }
 
@@ -46,20 +97,35 @@ public partial class SnapOverlayWindow : Window
         double fillOpacity = 0.35)
     {
         double scale = EnsureShownAndPositioned(monitor);
-        OverlayCanvas.Children.Clear();
+        bool brushesUpdated = EnsureSessionBrushes(accentColorHex, fillOpacity);
 
-        Color accent = ParseAccentColor(accentColorHex);
-        double clampedOpacity = Math.Clamp(fillOpacity, 0.15, 0.85);
+        if (_activeMode != ActiveOverlayMode.EdgePreview || _edgeBorder is null || _edgeTitleText is null)
+        {
+            ClearVisualTree();
 
-        Border zoneBox = CreateZoneHighlightBorder(
-            zone.DisplayName,
-            new SolidColorBrush(Color.FromArgb(ToAlpha(clampedOpacity), accent.R, accent.G, accent.B)),
-            new SolidColorBrush(accent),
-            thickness: 2.5,
-            showTitle: true);
+            _edgeBorder = CreateZoneHighlightBorder(
+                zone.DisplayName,
+                _edgeFillBrush!,
+                _accentBorderBrush!,
+                EdgePreviewThickness,
+                showTitle: true,
+                out _edgeTitleText);
 
-        PlaceOnCanvas(zoneBox, monitor, zone.Bounds, scale, insetPx: 4);
-        OverlayCanvas.UpdateLayout();
+            OverlayCanvas.Children.Add(_edgeBorder);
+            _activeMode = ActiveOverlayMode.EdgePreview;
+        }
+        else
+        {
+            if (brushesUpdated)
+            {
+                _edgeBorder.Background = _edgeFillBrush!;
+                _edgeBorder.BorderBrush = _accentBorderBrush!;
+            }
+
+            _edgeTitleText.Text = zone.DisplayName;
+        }
+
+        PositionElementOnCanvas(_edgeBorder, monitor, zone.Bounds, scale, insetPx: 4);
     }
 
     public void ShowShiftGrid(
@@ -71,97 +137,102 @@ public partial class SnapOverlayWindow : Window
         string modifierKeyLabel = "Shift")
     {
         double scale = EnsureShownAndPositioned(monitor);
-        OverlayCanvas.Children.Clear();
+        bool brushesUpdated = EnsureSessionBrushes(accentColorHex, fillOpacity);
+        string monitorKey = BuildMonitorKey(monitor);
 
-        Color accent = ParseAccentColor(accentColorHex);
-        double clampedOpacity = Math.Clamp(fillOpacity, 0.15, 0.85);
+        bool canReuseGrid = _activeMode == ActiveOverlayMode.ShiftGrid &&
+                            string.Equals(_gridMonitorKey, monitorKey, StringComparison.Ordinal) &&
+                            CanReuseTileVisuals(tiles);
 
-        // Лёгкое затемнение экрана, чтобы окна за сеткой хорошо просматривались.
-        var backdrop = new Border
+        if (!canReuseGrid)
         {
-            Width = monitor.Bounds.Width / scale,
-            Height = monitor.Bounds.Height / scale,
-            Background = new SolidColorBrush(Color.FromArgb(ToAlpha(clampedOpacity * 0.45), 0x0A, 0x0E, 0x16))
-        };
-        Canvas.SetLeft(backdrop, 0);
-        Canvas.SetTop(backdrop, 0);
-        OverlayCanvas.Children.Add(backdrop);
-
-        if (hoveredTile is not null)
+            RebuildShiftGridVisuals(monitor, tiles, scale, modifierKeyLabel);
+            _activeMode = ActiveOverlayMode.ShiftGrid;
+            _gridMonitorKey = monitorKey;
+            _lastModifierLabel = modifierKeyLabel;
+            _hasLastHoveredState = false;
+            brushesUpdated = true;
+        }
+        else if (brushesUpdated && _gridBackdrop is not null)
         {
-            Border targetPreview = CreateZoneHighlightBorder(
-                string.Empty,
-                new SolidColorBrush(Color.FromArgb(ToAlpha(clampedOpacity * 0.45), accent.R, accent.G, accent.B)),
-                new SolidColorBrush(accent),
-                thickness: 2.0,
-                showTitle: false);
-            PlaceOnCanvas(targetPreview, monitor, hoveredTile.TargetZone.Bounds, scale, insetPx: 2);
+            _gridBackdrop.Background = _backdropBrush!;
         }
 
-        Brush normalBg = new SolidColorBrush(Color.FromArgb(ToAlpha(Math.Clamp(clampedOpacity + 0.08, 0.20, 0.85)), 0x16, 0x1B, 0x26));
-        Brush normalBorder = new SolidColorBrush(Color.FromArgb(ToAlpha(0.65), accent.R, accent.G, accent.B));
-        Brush hoverBg = new SolidColorBrush(Color.FromArgb(ToAlpha(Math.Clamp(clampedOpacity + 0.20, 0.30, 0.90)), accent.R, accent.G, accent.B));
-        Brush hoverBorder = new SolidColorBrush(accent);
+        SnapZoneKind? nextHoveredKind = hoveredTile?.TargetZone.Kind;
+        bool hoverChanged = !_hasLastHoveredState || _lastHoveredKind != nextHoveredKind;
 
-        foreach (SnapGridTile tile in tiles)
+        if (_gridTargetPreview is not null && (brushesUpdated || hoverChanged))
         {
-            bool isHovered = hoveredTile is not null && hoveredTile.TargetZone.Kind == tile.TargetZone.Kind;
-            Border tileBorder = CreateZoneHighlightBorder(
-                tile.TargetZone.DisplayName,
-                isHovered ? hoverBg : normalBg,
-                isHovered ? hoverBorder : normalBorder,
-                thickness: isHovered ? 2.5 : 1.5,
-                showTitle: true);
+            if (hoveredTile is not null)
+            {
+                if (brushesUpdated)
+                {
+                    _gridTargetPreview.Background = _targetPreviewFillBrush!;
+                    _gridTargetPreview.BorderBrush = _accentBorderBrush!;
+                }
 
-            PlaceOnCanvas(tileBorder, monitor, tile.TileBounds, scale, insetPx: 0);
+                if (hoverChanged)
+                {
+                    PositionElementOnCanvas(_gridTargetPreview, monitor, hoveredTile.TargetZone.Bounds, scale, insetPx: 2);
+                }
+
+                _gridTargetPreview.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _gridTargetPreview.Visibility = Visibility.Collapsed;
+            }
         }
 
-        AddCancelHintBadge(monitor, scale, modifierKeyLabel);
-
-        OverlayCanvas.UpdateLayout();
-    }
-
-    private void AddCancelHintBadge(MonitorInfo monitor, double scale, string modifierKeyLabel)
-    {
-        WindowRect work = monitor.WorkArea.IsEmpty ? monitor.Bounds : monitor.WorkArea;
-        string keyText = string.IsNullOrWhiteSpace(modifierKeyLabel) ? "Shift" : modifierKeyLabel;
-
-        var hintText = new TextBlock
+        if (brushesUpdated || !_hasLastHoveredState)
         {
-            Text = $"Чтобы отменить — отпустите {keyText}, не отпуская кнопку мыши",
-            FontSize = 13,
-            FontWeight = FontWeights.Medium,
-            Foreground = new SolidColorBrush(Color.FromArgb(0xEB, 0xF1, 0xF5, 0xF9))
-        };
+            GridTileVisual? nextVisual = null;
+            foreach (GridTileVisual visual in _gridTileVisuals)
+            {
+                bool isHovered = nextHoveredKind.HasValue && visual.Kind == nextHoveredKind.Value;
+                if (isHovered)
+                {
+                    nextVisual = visual;
+                }
 
-        var hintBadge = new Border
+                ApplyTileStyle(visual.Border, isHovered);
+            }
+
+            _lastHoveredVisual = nextVisual;
+            _lastHoveredKind = nextHoveredKind;
+            _hasLastHoveredState = true;
+        }
+        else if (hoverChanged)
         {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(14, 6, 14, 6),
-            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x11, 0x16, 0x22)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x94, 0xA3, 0xB8)),
-            BorderThickness = new Thickness(1),
-            Child = hintText
-        };
+            if (_lastHoveredVisual is not null)
+            {
+                ApplyTileStyle(_lastHoveredVisual.Border, isHovered: false);
+            }
 
-        hintBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Size desired = hintBadge.DesiredSize;
+            GridTileVisual? nextVisual = nextHoveredKind.HasValue && _gridTileByKind.TryGetValue(nextHoveredKind.Value, out GridTileVisual? found)
+                ? found
+                : null;
+            if (nextVisual is not null)
+            {
+                ApplyTileStyle(nextVisual.Border, isHovered: true);
+            }
 
-        double workLeftDip = (work.Left - monitor.Bounds.Left) / scale;
-        double workWidthDip = work.Width / scale;
-        double workBottomDip = (work.Bottom - monitor.Bounds.Top) / scale;
+            _lastHoveredVisual = nextVisual;
+            _lastHoveredKind = nextHoveredKind;
+        }
 
-        double leftDip = workLeftDip + Math.Max(8, (workWidthDip - desired.Width) / 2);
-        double topDip = Math.Max(8, workBottomDip - desired.Height - 14);
-
-        Canvas.SetLeft(hintBadge, leftDip);
-        Canvas.SetTop(hintBadge, topDip);
-        OverlayCanvas.Children.Add(hintBadge);
+        if (!string.Equals(_lastModifierLabel, modifierKeyLabel, StringComparison.Ordinal))
+        {
+            _lastModifierLabel = modifierKeyLabel;
+            UpdateHintBadge(monitor, scale, modifierKeyLabel);
+        }
     }
 
     public void HideOverlay()
     {
-        OverlayCanvas.Children.Clear();
+        ClearVisualTree();
+        ResetSessionCache();
+
         if (IsVisible)
         {
             Hide();
@@ -186,8 +257,192 @@ public partial class SnapOverlayWindow : Window
         base.OnClosing(e);
     }
 
+    private void RebuildShiftGridVisuals(
+        MonitorInfo monitor,
+        IReadOnlyList<SnapGridTile> tiles,
+        double scale,
+        string modifierKeyLabel)
+    {
+        ClearVisualTree();
+
+        _gridBackdrop = new Border
+        {
+            Width = monitor.Bounds.Width / scale,
+            Height = monitor.Bounds.Height / scale,
+            Background = _backdropBrush!
+        };
+        Canvas.SetLeft(_gridBackdrop, 0);
+        Canvas.SetTop(_gridBackdrop, 0);
+        OverlayCanvas.Children.Add(_gridBackdrop);
+
+        _gridTargetPreview = CreateZoneHighlightBorder(
+            string.Empty,
+            _targetPreviewFillBrush!,
+            _accentBorderBrush!,
+            TargetPreviewThickness,
+            showTitle: false,
+            out _);
+        _gridTargetPreview.Visibility = Visibility.Collapsed;
+        OverlayCanvas.Children.Add(_gridTargetPreview);
+
+        foreach (SnapGridTile tile in tiles)
+        {
+            Border tileBorder = CreateZoneHighlightBorder(
+                tile.TargetZone.DisplayName,
+                _normalTileBg!,
+                _normalTileBorder!,
+                NormalTileThickness,
+                showTitle: true,
+                out _);
+
+            PositionElementOnCanvas(tileBorder, monitor, tile.TileBounds, scale, insetPx: 0);
+            OverlayCanvas.Children.Add(tileBorder);
+            var visual = new GridTileVisual(tile.TargetZone.Kind, tileBorder);
+            _gridTileVisuals.Add(visual);
+            _gridTileByKind[visual.Kind] = visual;
+        }
+
+        _hintText = new TextBlock
+        {
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            Foreground = HintTextBrush
+        };
+
+        _hintBadge = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 6, 14, 6),
+            Background = HintBgBrush,
+            BorderBrush = HintBorderBrush,
+            BorderThickness = new Thickness(1),
+            Child = _hintText
+        };
+        OverlayCanvas.Children.Add(_hintBadge);
+        UpdateHintBadge(monitor, scale, modifierKeyLabel);
+    }
+
+    private void UpdateHintBadge(MonitorInfo monitor, double scale, string modifierKeyLabel)
+    {
+        if (_hintBadge is null || _hintText is null)
+        {
+            return;
+        }
+
+        WindowRect work = monitor.WorkArea.IsEmpty ? monitor.Bounds : monitor.WorkArea;
+        string keyText = string.IsNullOrWhiteSpace(modifierKeyLabel) ? "Shift" : modifierKeyLabel;
+        _hintText.Text = $"Чтобы отменить — отпустите {keyText}, не отпуская кнопку мыши";
+
+        _hintBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        Size desired = _hintBadge.DesiredSize;
+
+        double workLeftDip = (work.Left - monitor.Bounds.Left) / scale;
+        double workWidthDip = work.Width / scale;
+        double workBottomDip = (work.Bottom - monitor.Bounds.Top) / scale;
+
+        double leftDip = workLeftDip + Math.Max(8, (workWidthDip - desired.Width) / 2);
+        double topDip = Math.Max(8, workBottomDip - desired.Height - 14);
+
+        Canvas.SetLeft(_hintBadge, leftDip);
+        Canvas.SetTop(_hintBadge, topDip);
+    }
+
+    private bool CanReuseTileVisuals(IReadOnlyList<SnapGridTile> tiles)
+    {
+        if (_gridTileVisuals.Count != tiles.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            if (_gridTileVisuals[i].Kind != tiles[i].TargetZone.Kind)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void ClearVisualTree()
+    {
+        OverlayCanvas.Children.Clear();
+        _activeMode = ActiveOverlayMode.None;
+        _gridMonitorKey = string.Empty;
+        _edgeBorder = null;
+        _edgeTitleText = null;
+        _gridBackdrop = null;
+        _gridTargetPreview = null;
+        _gridTileVisuals.Clear();
+        _gridTileByKind.Clear();
+        _hintBadge = null;
+        _hintText = null;
+        _lastModifierLabel = string.Empty;
+        _lastHoveredKind = null;
+        _lastHoveredVisual = null;
+        _hasLastHoveredState = false;
+    }
+
+    private void ResetSessionCache()
+    {
+        _positionedMonitorKey = string.Empty;
+        _positionedScale = 1.0;
+        _sessionAccentHex = null;
+        _sessionOpacity = -1;
+        _backdropBrush = null;
+        _edgeFillBrush = null;
+        _accentBorderBrush = null;
+        _targetPreviewFillBrush = null;
+        _normalTileBg = null;
+        _normalTileBorder = null;
+        _hoverTileBg = null;
+        _hoverTileBorder = null;
+    }
+
+    private bool EnsureSessionBrushes(string accentColorHex, double fillOpacity)
+    {
+        string normalizedHex = string.IsNullOrWhiteSpace(accentColorHex)
+            ? AppSettings.AutoGridColorValue
+            : accentColorHex.Trim();
+        double clampedOpacity = Math.Clamp(fillOpacity, 0.15, 0.85);
+
+        if (_backdropBrush is not null &&
+            string.Equals(_sessionAccentHex, normalizedHex, StringComparison.OrdinalIgnoreCase) &&
+            Math.Abs(_sessionOpacity - clampedOpacity) < 0.001)
+        {
+            return false;
+        }
+
+        // Читаем системный цвет акцента один раз на drag-сессию при изменении параметра.
+        if (!string.Equals(_sessionAccentHex, normalizedHex, StringComparison.OrdinalIgnoreCase))
+        {
+            _sessionAccentColor = SystemAccentColorResolver.ResolveAccentColor(normalizedHex);
+            _sessionAccentHex = normalizedHex;
+        }
+
+        _sessionOpacity = clampedOpacity;
+        Color accent = _sessionAccentColor;
+
+        _backdropBrush = CreateFrozenBrush(Color.FromArgb(ToAlpha(clampedOpacity * 0.45), 0x0A, 0x0E, 0x16));
+        _edgeFillBrush = CreateFrozenBrush(Color.FromArgb(ToAlpha(clampedOpacity), accent.R, accent.G, accent.B));
+        _accentBorderBrush = CreateFrozenBrush(accent);
+        _targetPreviewFillBrush = CreateFrozenBrush(Color.FromArgb(ToAlpha(clampedOpacity * 0.45), accent.R, accent.G, accent.B));
+        _normalTileBg = CreateFrozenBrush(Color.FromArgb(ToAlpha(Math.Clamp(clampedOpacity + 0.08, 0.20, 0.85)), 0x16, 0x1B, 0x26));
+        _normalTileBorder = CreateFrozenBrush(Color.FromArgb(ToAlpha(0.65), accent.R, accent.G, accent.B));
+        _hoverTileBg = CreateFrozenBrush(Color.FromArgb(ToAlpha(Math.Clamp(clampedOpacity + 0.20, 0.30, 0.90)), accent.R, accent.G, accent.B));
+        _hoverTileBorder = _accentBorderBrush;
+        return true;
+    }
+
     private double EnsureShownAndPositioned(MonitorInfo monitor)
     {
+        string monitorKey = BuildMonitorKey(monitor);
+        if (IsVisible && _hwnd != nint.Zero && string.Equals(_positionedMonitorKey, monitorKey, StringComparison.Ordinal))
+        {
+            return _positionedScale;
+        }
+
         if (!IsVisible)
         {
             Show();
@@ -196,28 +451,31 @@ public partial class SnapOverlayWindow : Window
         if (_hwnd == nint.Zero)
         {
             _hwnd = new WindowInteropHelper(this).EnsureHandle();
+            NativeWindowOverlayHelper.ApplyClickThroughTopmostStyle(_hwnd);
         }
 
         if (_hwnd != nint.Zero)
         {
-            NativeMethods.SetWindowPos(
-                _hwnd,
-                NativeConstants.HWND_TOPMOST,
-                monitor.Bounds.Left,
-                monitor.Bounds.Top,
-                monitor.Bounds.Width,
-                monitor.Bounds.Height,
-                NativeConstants.SWP_NOACTIVATE | NativeConstants.SWP_SHOWWINDOW);
+            NativeWindowOverlayHelper.PositionTopmostOverlay(_hwnd, monitor.Bounds);
+            _positionedMonitorKey = monitorKey;
         }
 
         DpiScale dpi = VisualTreeHelper.GetDpi(this);
         double scale = dpi.DpiScaleX > 0.1 ? dpi.DpiScaleX : Math.Max(0.5, monitor.ScaleFactor);
+        _positionedScale = scale;
         OverlayCanvas.Width = monitor.Bounds.Width / scale;
         OverlayCanvas.Height = monitor.Bounds.Height / scale;
         return scale;
     }
 
-    private void PlaceOnCanvas(Border element, MonitorInfo monitor, WindowRect rectPx, double scale, int insetPx)
+    private void ApplyTileStyle(Border border, bool isHovered)
+    {
+        border.Background = isHovered ? _hoverTileBg! : _normalTileBg!;
+        border.BorderBrush = isHovered ? _hoverTileBorder! : _normalTileBorder!;
+        border.BorderThickness = isHovered ? HoverTileThickness : NormalTileThickness;
+    }
+
+    private static void PositionElementOnCanvas(Border element, MonitorInfo monitor, WindowRect rectPx, double scale, int insetPx)
     {
         double leftDip = (rectPx.Left - monitor.Bounds.Left + insetPx) / scale;
         double topDip = (rectPx.Top - monitor.Bounds.Top + insetPx) / scale;
@@ -228,27 +486,28 @@ public partial class SnapOverlayWindow : Window
         element.Height = heightDip;
         Canvas.SetLeft(element, leftDip);
         Canvas.SetTop(element, topDip);
-        OverlayCanvas.Children.Add(element);
     }
 
     private Border CreateZoneHighlightBorder(
         string title,
         Brush background,
         Brush borderBrush,
-        double thickness,
-        bool showTitle)
+        Thickness thickness,
+        bool showTitle,
+        out TextBlock? titleBlock)
     {
+        titleBlock = null;
         var border = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = ZoneCornerRadius,
             Background = background,
             BorderBrush = borderBrush,
-            BorderThickness = new Thickness(thickness)
+            BorderThickness = thickness
         };
 
-        if (showTitle && !string.IsNullOrWhiteSpace(title))
+        if (showTitle)
         {
-            border.Child = new TextBlock
+            titleBlock = new TextBlock
             {
                 Text = title,
                 FontSize = 16,
@@ -258,30 +517,34 @@ public partial class SnapOverlayWindow : Window
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(12),
-                Foreground = TryFindThemeBrush("TextFillColorPrimaryBrush", Colors.White)
+                Foreground = TryFindThemeBrush("TextFillColorPrimaryBrush")
             };
+            border.Child = titleBlock;
         }
 
         return border;
     }
 
-    private Brush TryFindThemeBrush(string key, Color fallbackColor)
+    private Brush TryFindThemeBrush(string key)
     {
         if (TryFindResource(key) is Brush resourceBrush)
         {
             return resourceBrush;
         }
 
-        return new SolidColorBrush(fallbackColor);
+        return FallbackTitleBrush;
     }
 
-    private static byte ToAlpha(double opacity)
-    {
-        return (byte)Math.Clamp((int)Math.Round(opacity * 255), 0, 255);
-    }
+    private static string BuildMonitorKey(MonitorInfo monitor) =>
+        $"{monitor.DeviceName}|{monitor.Bounds.Left},{monitor.Bounds.Top},{monitor.Bounds.Width}x{monitor.Bounds.Height}|{monitor.DpiX}";
 
-    private static Color ParseAccentColor(string? hex)
+    private static byte ToAlpha(double opacity) =>
+        (byte)Math.Clamp((int)Math.Round(opacity * 255), 0, 255);
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
     {
-        return SystemAccentColorResolver.ResolveAccentColor(hex);
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 }

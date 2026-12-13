@@ -59,6 +59,11 @@ public sealed class WindowSnapshot
     public int MonitorHeight { get; set; }
 
     /// <summary>
+    /// Рабочая область (WorkArea) исходного монитора в момент снятия снимка (null для пресетов v1.1.0 и ранее).
+    /// </summary>
+    public WindowRect? MonitorWorkArea { get; set; }
+
+    /// <summary>
     /// Видимые границы окна (с учётом DWMWA_EXTENDED_FRAME_BOUNDS).
     /// </summary>
     public WindowRect VisibleBounds { get; set; } = new();

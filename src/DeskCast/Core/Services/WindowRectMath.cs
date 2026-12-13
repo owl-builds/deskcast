@@ -34,16 +34,22 @@ public static class WindowRectMath
     }
 
     /// <summary>
-    /// Убирает 1–2 px полупрозрачного внешнего контура рамки Windows 10 из DWMWA_EXTENDED_FRAME_BOUNDS,
-    /// ориентируясь на фактическую клиентскую область (GetClientRect + ClientToScreen) при наличии DWM-отступа.
+    /// На Windows 10 убирает 1–2 px полупрозрачного внешнего контура рамки из DWMWA_EXTENDED_FRAME_BOUNDS,
+    /// ориентируясь на клиентскую область (GetClientRect + ClientToScreen).
+    /// На Windows 11 (build >= 22000) возвращает чистый DWMWA_EXTENDED_FRAME_BOUNDS без 1px-подрезки.
     /// </summary>
     public static WindowRect ResolveOpaqueVisibleBounds(
         WindowRect rawBounds,
         WindowRect dwmVisibleBounds,
         WindowRect? clientScreenBounds,
-        bool hasStandardCaptionFrame = false)
+        bool hasStandardCaptionFrame = false,
+        bool isWindows11 = false)
     {
-        if (rawBounds.IsEmpty || dwmVisibleBounds.IsEmpty || clientScreenBounds is null || clientScreenBounds.IsEmpty)
+        if (isWindows11 ||
+            rawBounds.IsEmpty ||
+            dwmVisibleBounds.IsEmpty ||
+            clientScreenBounds is null ||
+            clientScreenBounds.IsEmpty)
         {
             return dwmVisibleBounds.Clone();
         }
@@ -225,26 +231,61 @@ public static class WindowRectMath
             return ClampToWorkArea(src, work);
         }
 
-        int width = Math.Clamp(src.Width > 0 ? src.Width : work.Width / 2, 240, work.Width);
-        int height = Math.Clamp(src.Height > 0 ? src.Height : work.Height / 2, 180, work.Height);
+        int minW = Math.Min(240, work.Width);
+        int minH = Math.Min(180, work.Height);
 
-        int relX = snapshot.MonitorWidth > 0
-            ? (int)Math.Round((double)(src.Left - GetMonitorOriginGuess(src.Left, snapshot.MonitorWidth)) / snapshot.MonitorWidth * work.Width)
-            : 0;
-        int relY = snapshot.MonitorHeight > 0
-            ? (int)Math.Round((double)src.Top / snapshot.MonitorHeight * work.Height)
-            : 0;
+        // Новые снимки (v1.2+): точное пропорциональное масштабирование относительно сохранённой рабочей области исходного монитора.
+        if (snapshot.MonitorWorkArea is { IsEmpty: false } srcWork)
+        {
+            int srcWidth = src.Width > 0 ? src.Width : srcWork.Width / 2;
+            int srcHeight = src.Height > 0 ? src.Height : srcWork.Height / 2;
 
-        int left = Math.Clamp(work.Left + Math.Max(0, relX), work.Left, Math.Max(work.Left, work.Right - width));
-        int top = Math.Clamp(work.Top + Math.Max(0, relY), work.Top, Math.Max(work.Top, work.Bottom - height));
+            double widthRatio = (double)srcWidth / srcWork.Width;
+            double heightRatio = (double)srcHeight / srcWork.Height;
+
+            int scaledWidth = Math.Clamp((int)Math.Round(widthRatio * work.Width), minW, work.Width);
+            int scaledHeight = Math.Clamp((int)Math.Round(heightRatio * work.Height), minH, work.Height);
+
+            double relX = Math.Clamp((double)(src.Left - srcWork.Left) / srcWork.Width, 0.0, 1.0);
+            double relY = Math.Clamp((double)(src.Top - srcWork.Top) / srcWork.Height, 0.0, 1.0);
+
+            int scaledLeft = Math.Clamp(
+                work.Left + (int)Math.Round(relX * work.Width),
+                work.Left,
+                Math.Max(work.Left, work.Right - scaledWidth));
+            int scaledTop = Math.Clamp(
+                work.Top + (int)Math.Round(relY * work.Height),
+                work.Top,
+                Math.Max(work.Top, work.Bottom - scaledHeight));
+
+            return new WindowRect(scaledLeft, scaledTop, scaledWidth, scaledHeight);
+        }
+
+        // Безопасный fallback для старых снимков v1.1.0 без MonitorWorkArea (без ошибочного деления координат).
+        int width = Math.Clamp(src.Width > 0 ? src.Width : work.Width / 2, minW, work.Width);
+        int height = Math.Clamp(src.Height > 0 ? src.Height : work.Height / 2, minH, work.Height);
+
+        int left;
+        int top;
+        if (snapshot.MonitorWidth > 0 &&
+            snapshot.MonitorHeight > 0 &&
+            src.Left >= 0 &&
+            src.Left < snapshot.MonitorWidth &&
+            src.Top >= 0 &&
+            src.Top < snapshot.MonitorHeight)
+        {
+            int relX = (int)Math.Round((double)src.Left / snapshot.MonitorWidth * work.Width);
+            int relY = (int)Math.Round((double)src.Top / snapshot.MonitorHeight * work.Height);
+            left = Math.Clamp(work.Left + relX, work.Left, Math.Max(work.Left, work.Right - width));
+            top = Math.Clamp(work.Top + relY, work.Top, Math.Max(work.Top, work.Bottom - height));
+        }
+        else
+        {
+            left = Math.Clamp(src.Left, work.Left, Math.Max(work.Left, work.Right - width));
+            top = Math.Clamp(src.Top, work.Top, Math.Max(work.Top, work.Bottom - height));
+        }
 
         return new WindowRect(left, top, width, height);
-    }
-
-    private static int GetMonitorOriginGuess(int coord, int monitorWidth)
-    {
-        if (monitorWidth <= 0) return 0;
-        return (int)Math.Floor((double)coord / monitorWidth) * monitorWidth;
     }
 
     private static WindowRect ClampToWorkArea(WindowRect rect, WindowRect work)

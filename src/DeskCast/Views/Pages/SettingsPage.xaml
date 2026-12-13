@@ -106,13 +106,65 @@
             </Setter>
         </Style>
     </Page.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                  PanningMode="None"
+                  UseLayoutRounding="True"
+                  SnapsToDevicePixels="True"
+                  PreviewMouseWheel="ScrollViewer_OnPreviewMouseWheel">
         <StackPanel Margin="20,12,20,24">
             <TextBlock Text="Настройки DeskCast"
                        FontSize="22"
                        FontWeight="SemiBold"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                        Margin="0,0,0,16" />
+
+            <!-- Оформление и тема Windows -->
+            <ui:Card Margin="0,0,0,10" Padding="16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="Оформление"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Синхронизирует светлую или тёмную тему интерфейса с Windows 10/11."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <ComboBox Grid.Column="1"
+                                  Width="170"
+                                  VerticalAlignment="Center"
+                                  ItemsSource="{Binding ThemeModeOptions}"
+                                  SelectedValue="{Binding SelectedThemeMode, Mode=TwoWay}"
+                                  SelectedValuePath="Mode"
+                                  DisplayMemberPath="Label" />
+                    </Grid>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                            <TextBlock Text="Использовать цвет акцента Windows"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                            <TextBlock Text="Подбирает цвет активных кнопок и выделения под системный акцент."
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                        <ui:ToggleSwitch Grid.Column="1"
+                                         VerticalAlignment="Center"
+                                         IsChecked="{Binding UseSystemAccentColor, Mode=TwoWay}" />
+                    </Grid>
+                </StackPanel>
+            </ui:Card>
 
             <!-- Основные параметры запуска -->
             <ui:Card Margin="0,0,0,10" Padding="16">
@@ -181,7 +233,7 @@
                                             Hotkey="{Binding QuickSwitcherHotkey, Mode=TwoWay}" />
                     </Grid>
                     <TextBlock Text="{Binding QuickSwitcherHotkeyError}"
-                               Foreground="#FFFF6B6B"
+                               Foreground="{DynamicResource DeskCastErrorTextBrush}"
                                FontSize="12"
                                Margin="0,8,0,0">
                         <TextBlock.Style>
@@ -326,7 +378,7 @@
                                                                     Background="{Binding Brush}">
                                                                 <ui:SymbolIcon Symbol="Desktop20"
                                                                                FontSize="11"
-                                                                               Foreground="#FFFFFFFF"
+                                                                               Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}"
                                                                                HorizontalAlignment="Center"
                                                                                VerticalAlignment="Center"
                                                                                Visibility="{Binding IsAuto, Converter={StaticResource BoolToVisibility}}" />
@@ -336,7 +388,7 @@
                                                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                                 <Setter TargetName="SwatchOuter"
                                                                         Property="BorderBrush"
-                                                                        Value="#FFFFFFFF" />
+                                                                        Value="{DynamicResource ColorSwatchSelectedBorderBrush}" />
                                                             </DataTrigger>
                                                             <Trigger Property="IsMouseOver" Value="True">
                                                                 <Setter TargetName="SwatchOuter"
@@ -376,10 +428,24 @@
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                             </Grid>
 
-                            <TextBlock Text="Разделы (зоны) в сетке"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Margin="0,2,0,8" />
+                            <Grid Margin="0,2,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="Разделы (зоны) в сетке"
+                                           FontSize="12"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                <ui:Button Grid.Column="1"
+                                           Appearance="Secondary"
+                                           Padding="10,4"
+                                           FontSize="12"
+                                           Icon="{ui:SymbolIcon Eye20}"
+                                           Content="Показать пример (2 сек)"
+                                           Command="{Binding PreviewSnapGridCommand}" />
+                            </Grid>
                             <UniformGrid Columns="4">
                                 <!-- 1. Весь экран -->
                                 <ToggleButton Style="{StaticResource ZoneCardToggleStyle}"
@@ -401,6 +467,11 @@
                                                    FontSize="11.5"
                                                    HorizontalAlignment="Center"
                                                    Margin="0,6,0,0" />
+                                        <TextBlock Text="Оба"
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Margin="0,1,0,0" />
                                     </StackPanel>
                                 </ToggleButton>
 
@@ -436,6 +507,11 @@
                                                    FontSize="11.5"
                                                    HorizontalAlignment="Center"
                                                    Margin="0,6,0,0" />
+                                        <TextBlock Text="Оба"
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Margin="0,1,0,0" />
                                     </StackPanel>
                                 </ToggleButton>
 
@@ -472,6 +548,11 @@
                                                    FontSize="11.5"
                                                    HorizontalAlignment="Center"
                                                    Margin="0,6,0,0" />
+                                        <TextBlock Text="Гориз."
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Margin="0,1,0,0" />
                                     </StackPanel>
                                 </ToggleButton>
 
@@ -504,6 +585,11 @@
                                                    FontSize="11.5"
                                                    HorizontalAlignment="Center"
                                                    Margin="0,6,0,0" />
+                                        <TextBlock Text="Верт."
+                                                   FontSize="10"
+                                                   HorizontalAlignment="Center"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Margin="0,1,0,0" />
                                     </StackPanel>
                                 </ToggleButton>
                             </UniformGrid>
@@ -716,6 +802,33 @@
                             </Grid>
                         </Border>
 
+                        <Border Margin="0,0,0,10"
+                                Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Подробное логирование"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Записывает подробные диагностические события в лог-файл. Включайте только при поиске редких проблем."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <ui:ToggleSwitch Grid.Column="1"
+                                                 VerticalAlignment="Center"
+                                                 IsChecked="{Binding VerboseLoggingEnabled, Mode=TwoWay}" />
+                            </Grid>
+                        </Border>
+
                         <Border Padding="14"
                                 CornerRadius="6"
                                 Background="{DynamicResource ControlFillColorSecondaryBrush}"
@@ -748,6 +861,33 @@
                         <Border Height="1"
                                 Margin="0,12,0,12"
                                 Background="{DynamicResource ControlStrokeColorDefaultBrush}" />
+
+                        <Border Margin="0,0,0,10"
+                                Padding="14"
+                                CornerRadius="6"
+                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                BorderThickness="1">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                    <TextBlock Text="Подробное логирование"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="Записывает подробные диагностические события в лог-файл. Включайте только при поиске редких проблем."
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                                <ui:ToggleSwitch Grid.Column="1"
+                                                 VerticalAlignment="Center"
+                                                 IsChecked="{Binding VerboseLoggingEnabled, Mode=TwoWay}" />
+                            </Grid>
+                        </Border>
 
                         <Border Padding="14"
                                 CornerRadius="6"

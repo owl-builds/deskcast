@@ -21,7 +21,7 @@ public sealed class TrayNotificationService : ITrayNotificationService
     private Action? _pendingClickAction;
     private DispatcherTimer? _cleanupTimer;
     private bool _iconActive;
-    private bool _disposed;
+    private int _disposedFlag;
 
     public TrayNotificationService(IAppLogger logger)
     {
@@ -45,7 +45,7 @@ public sealed class TrayNotificationService : ITrayNotificationService
 
     public void ShowNotification(string title, string message, Action? onClick = null)
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposedFlag) != 0)
         {
             return;
         }
@@ -136,18 +136,21 @@ public sealed class TrayNotificationService : ITrayNotificationService
             string? processPath = Environment.ProcessPath;
             if (!string.IsNullOrWhiteSpace(processPath))
             {
-                NativeMethods.ExtractIconExW(processPath, 0, out nint largeIcon, out nint smallIcon, 1);
-                if (smallIcon != nint.Zero)
+                uint extracted = NativeMethods.ExtractIconExW(processPath, 0, out nint largeIcon, out nint smallIcon, 1);
+                if (extracted > 0)
                 {
-                    _trayIconHandle = smallIcon;
-                    if (largeIcon != nint.Zero)
+                    if (smallIcon != nint.Zero)
                     {
-                        NativeMethods.DestroyIcon(largeIcon);
+                        _trayIconHandle = smallIcon;
+                        if (largeIcon != nint.Zero)
+                        {
+                            NativeMethods.DestroyIcon(largeIcon);
+                        }
                     }
-                }
-                else if (largeIcon != nint.Zero)
-                {
-                    _trayIconHandle = largeIcon;
+                    else if (largeIcon != nint.Zero)
+                    {
+                        _trayIconHandle = largeIcon;
+                    }
                 }
             }
         }
@@ -233,12 +236,49 @@ public sealed class TrayNotificationService : ITrayNotificationService
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposedFlag, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
+        Dispatcher? dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownFinished)
+        {
+            if (dispatcher.CheckAccess())
+            {
+                DisposeUiResources();
+            }
+            else
+            {
+                try
+                {
+                    dispatcher.Invoke(DisposeUiResources);
+                }
+                catch (TaskCanceledException)
+                {
+                    // Диспетчер завершается синхронно с выходом приложения.
+                }
+                catch (OperationCanceledException)
+                {
+                    // Диспетчер остановлен во время завершения процесса.
+                }
+            }
+        }
+        else
+        {
+            DisposeUiResources();
+        }
+    }
+
+    private void DisposeUiResources()
+    {
+        if (_cleanupTimer is not null)
+        {
+            _cleanupTimer.Stop();
+            _cleanupTimer.Tick -= OnCleanupTimerTick;
+            _cleanupTimer = null;
+        }
+
         RemoveActiveIcon();
 
         if (_trayIconHandle != nint.Zero)

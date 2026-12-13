@@ -18,7 +18,32 @@ public sealed class MonitorService : IMonitorService
         "Универсальный монитор не PnP"
     };
 
+    private readonly object _cacheSync = new();
+    private IReadOnlyList<MonitorInfo>? _cachedMonitors;
+
     public IReadOnlyList<MonitorInfo> GetMonitors()
+    {
+        lock (_cacheSync)
+        {
+            if (_cachedMonitors is not null)
+            {
+                return _cachedMonitors;
+            }
+
+            _cachedMonitors = BuildMonitorsSnapshot();
+            return _cachedMonitors;
+        }
+    }
+
+    public void InvalidateCache()
+    {
+        lock (_cacheSync)
+        {
+            _cachedMonitors = null;
+        }
+    }
+
+    private static IReadOnlyList<MonitorInfo> BuildMonitorsSnapshot()
     {
         var result = new List<MonitorInfo>();
         IReadOnlyDictionary<string, string> friendlyNames = BuildDisplayFriendlyNames();
@@ -36,7 +61,7 @@ public sealed class MonitorService : IMonitorService
             return true;
         }, nint.Zero);
 
-        return result;
+        return result.AsReadOnly();
     }
 
     public WindowRect GetVirtualScreenBounds()
@@ -58,26 +83,69 @@ public sealed class MonitorService : IMonitorService
     public MonitorInfo? GetMonitorForWindow(nint hwnd)
     {
         nint hMonitor = NativeMethods.MonitorFromWindow(hwnd, NativeConstants.MONITOR_DEFAULTTONEAREST);
-        if (hMonitor == nint.Zero)
-        {
-            return null;
-        }
-
-        IReadOnlyDictionary<string, string> friendlyNames = BuildDisplayFriendlyNames();
-        return BuildMonitorInfo(hMonitor, friendlyNames, fallbackIndex: 1);
+        return ResolveMonitorFromHandle(hMonitor);
     }
 
     public MonitorInfo? GetMonitorAtPoint(int x, int y)
     {
         var pt = new POINT { X = x, Y = y };
         nint hMonitor = NativeMethods.MonitorFromPoint(pt, NativeConstants.MONITOR_DEFAULTTONEAREST);
+        return ResolveMonitorFromHandle(hMonitor);
+    }
+
+    private MonitorInfo? ResolveMonitorFromHandle(nint hMonitor)
+    {
         if (hMonitor == nint.Zero)
         {
             return null;
         }
 
+        var mi = new MONITORINFOEXW
+        {
+            cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>(),
+            szDevice = string.Empty
+        };
+
+        if (!NativeMethods.GetMonitorInfoW(hMonitor, ref mi))
+        {
+            return null;
+        }
+
+        MonitorInfo? cached = FindInCacheByDeviceName(mi.szDevice);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        // Кэш мог устареть до прихода события смены дисплеев — обновляем один раз.
+        InvalidateCache();
+        cached = FindInCacheByDeviceName(mi.szDevice);
+        if (cached is not null)
+        {
+            return cached;
+        }
+
         IReadOnlyDictionary<string, string> friendlyNames = BuildDisplayFriendlyNames();
         return BuildMonitorInfo(hMonitor, friendlyNames, fallbackIndex: 1);
+    }
+
+    private MonitorInfo? FindInCacheByDeviceName(string deviceName)
+    {
+        if (string.IsNullOrWhiteSpace(deviceName))
+        {
+            return null;
+        }
+
+        IReadOnlyList<MonitorInfo> monitors = GetMonitors();
+        foreach (MonitorInfo monitor in monitors)
+        {
+            if (string.Equals(monitor.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase))
+            {
+                return monitor;
+            }
+        }
+
+        return null;
     }
 
     private static MonitorInfo? BuildMonitorInfo(

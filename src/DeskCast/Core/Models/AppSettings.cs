@@ -1,6 +1,16 @@
 namespace DeskCast.Core.Models;
 
 /// <summary>
+/// Режим темы оформления интерфейса DeskCast.
+/// </summary>
+public enum AppThemeMode
+{
+    System = 0,
+    Dark = 1,
+    Light = 2
+}
+
+/// <summary>
 /// Пользовательские настройки приложения DeskCast (settings.json).
 /// </summary>
 public sealed class AppSettings
@@ -43,6 +53,51 @@ public sealed class AppSettings
     public string? LastNotifiedUpdateVersion { get; set; }
     public string? SkippedUpdateVersion { get; set; }
     public string? UpdateCheckETag { get; set; }
+
+    // Диагностическое логирование (v1.2.0): по умолчанию в Release пишутся только Info/Warn/Error.
+    public bool VerboseLoggingEnabled { get; set; }
+
+    // Тема оформления и системный акцент (v1.2.0 / P4).
+    public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
+    public bool UseSystemAccentColor { get; set; } = true;
+
+    // Геометрия главного окна DeskCast (v1.2.0 / P5).
+    public WindowRect? MainWindowBounds { get; set; }
+    public bool MainWindowMaximized { get; set; }
+
+    public AppSettings Clone() => new()
+    {
+        SchemaVersion = SchemaVersion,
+        StartWithWindows = StartWithWindows,
+        StartMinimizedToTray = StartMinimizedToTray,
+        LaunchTimeoutMs = LaunchTimeoutMs,
+        QuickSwitcherEnabled = QuickSwitcherEnabled,
+        QuickSwitcherHotkey = QuickSwitcherHotkey?.Clone(),
+        SmartSnapEnabled = SmartSnapEnabled,
+        SmartSnapEdgeEnabled = SmartSnapEdgeEnabled,
+        SmartSnapShiftGridEnabled = SmartSnapShiftGridEnabled,
+        SmartSnapGridModifier = SmartSnapGridModifier,
+        SmartSnapGridColorHex = SmartSnapGridColorHex,
+        SmartSnapGridOpacity = SmartSnapGridOpacity,
+        SmartSnapShowFullScreen = SmartSnapShowFullScreen,
+        SmartSnapShowHalves = SmartSnapShowHalves,
+        SmartSnapShowQuarters = SmartSnapShowQuarters,
+        SmartSnapShowThirds = SmartSnapShowThirds,
+        TitleButtonEnabled = TitleButtonEnabled,
+        TitleButtonExcludedProcesses = TitleButtonExcludedProcesses is null ? [] : [.. TitleButtonExcludedProcesses],
+        LastAppliedPresetId = LastAppliedPresetId,
+        AutoRestoreOnDisplayChange = AutoRestoreOnDisplayChange,
+        AutoCheckUpdatesEnabled = AutoCheckUpdatesEnabled,
+        UpdateCheckIntervalHours = UpdateCheckIntervalHours,
+        LastNotifiedUpdateVersion = LastNotifiedUpdateVersion,
+        SkippedUpdateVersion = SkippedUpdateVersion,
+        UpdateCheckETag = UpdateCheckETag,
+        VerboseLoggingEnabled = VerboseLoggingEnabled,
+        ThemeMode = ThemeMode,
+        UseSystemAccentColor = UseSystemAccentColor,
+        MainWindowBounds = MainWindowBounds?.Clone(),
+        MainWindowMaximized = MainWindowMaximized
+    };
 
     public SnapGridOptions CreateSnapGridOptions() => new(
         SmartSnapShowFullScreen,

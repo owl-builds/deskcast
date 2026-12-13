@@ -24,6 +24,7 @@ public sealed class OpenWindowInfo
     public MonitorOrientation MonitorOrientation { get; init; }
     public int MonitorWidth { get; init; }
     public int MonitorHeight { get; init; }
+    public WindowRect? MonitorWorkArea { get; init; }
     public int MatchOrder { get; init; }
     public int ZOrder { get; init; }
     public bool IsPrivateWindow { get; init; }

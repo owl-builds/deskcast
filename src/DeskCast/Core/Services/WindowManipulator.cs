@@ -37,10 +37,6 @@ public sealed class WindowManipulator : IWindowManipulator
             return WindowMoveStatus.Hung;
         }
 
-        MonitorInfo? sourceMonitor = _monitorService.GetMonitorForWindow(hwnd);
-        bool dpiDiffers = sourceMonitor is not null &&
-                          Math.Abs(sourceMonitor.ScaleFactor - targetMonitor.ScaleFactor) > 0.01;
-
         if (NativeMethods.IsIconic(hwnd))
         {
             NativeMethods.ShowWindow(hwnd, NativeConstants.SW_RESTORE);
@@ -54,7 +50,7 @@ public sealed class WindowManipulator : IWindowManipulator
                 await Task.Delay(15, cancellationToken).ConfigureAwait(false);
             }
 
-            // Даём DWM время завершить анимацию разворачивания перед замером границ.
+            // Даём DWM время завершить анимацию разворачивания перед замером границ и монитора.
             await Task.Delay(30, cancellationToken).ConfigureAwait(false);
         }
 
@@ -72,6 +68,13 @@ public sealed class WindowManipulator : IWindowManipulator
             }
         }
 
+        // Определяем исходный монитор и DPI строго после SW_RESTORE (для свёрнутых окон MonitorFromWindow до restore ненадёжен).
+        uint sourceWindowDpi = NativeMethods.GetDpiForWindow(hwnd);
+        MonitorInfo? sourceMonitor = _monitorService.GetMonitorForWindow(hwnd);
+        uint expectedTargetDpi = targetMonitor.DpiX > 0 ? targetMonitor.DpiX : 96;
+        bool dpiDiffers = (sourceWindowDpi > 0 && sourceWindowDpi != expectedTargetDpi) ||
+                          (sourceMonitor is not null && Math.Abs(sourceMonitor.ScaleFactor - targetMonitor.ScaleFactor) > 0.01);
+
         WindowRect compensated = ComputeCompensatedRect(hwnd, targetVisibleBounds);
         uint flags = NativeConstants.SWP_NOZORDER | NativeConstants.SWP_NOACTIVATE;
 
@@ -88,10 +91,30 @@ public sealed class WindowManipulator : IWindowManipulator
             return WindowMoveStatus.Failed;
         }
 
-        // Второй проход после пересчёта DPI-контекста на целевом мониторе.
+        // Второй проход после пересчёта DPI-контекста на целевом мониторе (ожидание WM_DPICHANGED до 180 мс).
         if (dpiDiffers)
         {
-            await Task.Delay(45, cancellationToken).ConfigureAwait(false);
+            const int pollStepMs = 20;
+            const int maxDpiWaitMs = 180;
+            int waitedMs = 0;
+
+            while (waitedMs < maxDpiWaitMs)
+            {
+                await Task.Delay(pollStepMs, cancellationToken).ConfigureAwait(false);
+                waitedMs += pollStepMs;
+
+                if (!NativeMethods.IsWindow(hwnd))
+                {
+                    return WindowMoveStatus.InvalidWindow;
+                }
+
+                uint currentDpi = NativeMethods.GetDpiForWindow(hwnd);
+                if (currentDpi == expectedTargetDpi)
+                {
+                    break;
+                }
+            }
+
             if (!NativeMethods.IsWindow(hwnd))
             {
                 return WindowMoveStatus.InvalidWindow;
@@ -191,51 +214,10 @@ public sealed class WindowManipulator : IWindowManipulator
 
         _logger.Info($"Применение Z-order (ожидается сверху вниз, anchor=0x{anchorTopHwnd:X}): {FormatHandleList(valid)}");
 
-        const uint flags = NativeConstants.SWP_NOMOVE | NativeConstants.SWP_NOSIZE | NativeConstants.SWP_NOACTIVATE;
-
-        if (anchorTopHwnd != nint.Zero && NativeMethods.IsWindow(anchorTopHwnd))
-        {
-            NativeMethods.SetWindowPos(valid[0], anchorTopHwnd, 0, 0, 0, 0, flags);
-        }
-        else
-        {
-            NativeMethods.BringWindowToTop(valid[0]);
-            NativeMethods.SetWindowPos(valid[0], NativeConstants.HWND_TOP, 0, 0, 0, 0, flags);
-            TrySetForeground(valid[0]);
-        }
-
-        for (int i = 1; i < valid.Count; i++)
-        {
-            NativeMethods.SetWindowPos(valid[i], valid[i - 1], 0, 0, 0, 0, flags);
-        }
+        NativeWindowOverlayHelper.ApplyDeferredZOrder(valid, anchorTopHwnd);
 
         List<nint> actualOrder = CaptureActualZOrder(seen);
         _logger.Info($"Фактический Z-order после применения: {FormatHandleList(actualOrder)}");
-    }
-
-    private static void TrySetForeground(nint hwnd)
-    {
-        nint fgHwnd = NativeMethods.GetForegroundWindow();
-        uint fgThread = fgHwnd != nint.Zero ? NativeMethods.GetWindowThreadProcessId(fgHwnd, out _) : 0;
-        uint currentThread = NativeMethods.GetCurrentThreadId();
-        bool attached = false;
-
-        try
-        {
-            if (fgThread != 0 && fgThread != currentThread)
-            {
-                attached = NativeMethods.AttachThreadInput(fgThread, currentThread, true);
-            }
-
-            NativeMethods.SetForegroundWindow(hwnd);
-        }
-        finally
-        {
-            if (attached)
-            {
-                NativeMethods.AttachThreadInput(fgThread, currentThread, false);
-            }
-        }
     }
 
     private static List<nint> CaptureActualZOrder(HashSet<nint> trackedHandles)

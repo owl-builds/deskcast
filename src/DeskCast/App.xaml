@@ -8,16 +8,8 @@
             <ResourceDictionary.MergedDictionaries>
                 <ui:ThemesDictionary Theme="Dark" />
                 <ui:ControlsDictionary />
+                <ResourceDictionary Source="Assets/Themes/DarkPalette.xaml" />
             </ResourceDictionary.MergedDictionaries>
-
-            <!-- Контрастный синий акцент с белым текстом для Primary-кнопок -->
-            <SolidColorBrush x:Key="AccentButtonBackground" Color="#FF2563EB" />
-            <SolidColorBrush x:Key="AccentButtonBackgroundPointerOver" Color="#FF1D4ED8" />
-            <SolidColorBrush x:Key="AccentButtonBackgroundPressed" Color="#FF1E40AF" />
-            <SolidColorBrush x:Key="AccentButtonForeground" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#FFFFFFFF" />
-            <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

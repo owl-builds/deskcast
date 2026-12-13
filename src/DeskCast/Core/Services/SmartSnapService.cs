@@ -1,9 +1,7 @@
-using System.Windows;
-using System.Windows.Threading;
 using DeskCast.Core.Models;
 using DeskCast.Core.Native;
 using DeskCast.Core.Services.Interfaces;
-using DeskCast.Views;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DeskCast.Core.Services;
 
@@ -12,27 +10,38 @@ namespace DeskCast.Core.Services;
 /// </summary>
 public sealed class SmartSnapService : ISmartSnapService
 {
-    private static readonly HashSet<string> ExcludedClassNames = new(StringComparer.OrdinalIgnoreCase)
+    public const int SharedEdgeHoldDelayMs = 180;
+    private const int LButtonReleaseGraceMs = 150;
+    private const int DefaultSettlePollMs = 25;
+    private const int MaxSettleWaitMs = 260;
+
+    private enum OverlayRenderMode
     {
-        "Progman",
-        "WorkerW",
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "Windows.UI.Core.CoreWindow",
-        "MultitaskingViewFrame",
-        "ForegroundStaging",
-        "ApplicationManager_DesktopShellWindow",
-        "#32768"
-    };
+        Hidden,
+        EdgePreview,
+        ShiftGrid
+    }
+
+    private readonly record struct OverlayRenderState(
+        OverlayRenderMode Mode,
+        string MonitorDeviceName,
+        SnapZoneKind? ActiveZoneKind,
+        bool ModifierPressed)
+    {
+        public static OverlayRenderState Hidden { get; } = new(OverlayRenderMode.Hidden, string.Empty, null, false);
+    }
 
     private readonly IStorageService _storageService;
     private readonly IMonitorService _monitorService;
     private readonly IWindowManipulator _windowManipulator;
     private readonly IWindowEventMonitorService _eventMonitor;
-    private readonly SnapOverlayWindow _overlayWindow;
+    private readonly ISnapOverlayView _overlayWindow;
+    private readonly IUiDispatcher _uiDispatcher;
+    private readonly IWindowInputProbe _inputProbe;
     private readonly IAppLogger _logger;
-    private readonly DispatcherTimer _dragTimer;
-    private readonly int _currentPid = Environment.ProcessId;
+    private readonly IUiTimer _dragTimer;
+    private readonly Func<DateTime> _utcNowProvider;
+    private readonly int _settlePollDelayMs;
 
     private bool _initialized;
     private bool _disposed;
@@ -55,27 +64,62 @@ public sealed class SmartSnapService : ISmartSnapService
     private SnapZoneKind? _pendingBoundaryZone;
     private DateTime _pendingBoundarySinceUtc;
     private DateTime? _lbuttonReleasedAtUtc;
+    private OverlayRenderState _lastOverlayState = OverlayRenderState.Hidden;
+    private string _cachedShiftTilesMonitorKey = string.Empty;
+    private IReadOnlyList<SnapGridTile>? _cachedShiftTiles;
+    private CancellationTokenSource? _previewCts;
+    private readonly object _previewSync = new();
+
+    public event Action<nint>? SnapApplied;
+
+    [ActivatorUtilitiesConstructor]
+    public SmartSnapService(
+        IStorageService storageService,
+        IMonitorService monitorService,
+        IWindowManipulator windowManipulator,
+        IWindowEventMonitorService eventMonitor,
+        ISnapOverlayView overlayWindow,
+        IUiDispatcher uiDispatcher,
+        IAppLogger logger,
+        IWindowInputProbe? inputProbe = null)
+        : this(
+            storageService,
+            monitorService,
+            windowManipulator,
+            eventMonitor,
+            overlayWindow,
+            uiDispatcher,
+            logger,
+            inputProbe,
+            utcNowProvider: null,
+            settlePollDelayMs: DefaultSettlePollMs)
+    {
+    }
 
     public SmartSnapService(
         IStorageService storageService,
         IMonitorService monitorService,
         IWindowManipulator windowManipulator,
         IWindowEventMonitorService eventMonitor,
-        SnapOverlayWindow overlayWindow,
-        IAppLogger logger)
+        ISnapOverlayView overlayWindow,
+        IUiDispatcher uiDispatcher,
+        IAppLogger logger,
+        IWindowInputProbe? inputProbe,
+        Func<DateTime>? utcNowProvider,
+        int settlePollDelayMs = DefaultSettlePollMs)
     {
         _storageService = storageService;
         _monitorService = monitorService;
         _windowManipulator = windowManipulator;
         _eventMonitor = eventMonitor;
         _overlayWindow = overlayWindow;
+        _uiDispatcher = uiDispatcher;
         _logger = logger;
+        _inputProbe = inputProbe ?? NativeWindowInputProbe.Instance;
+        _utcNowProvider = utcNowProvider ?? (() => DateTime.UtcNow);
+        _settlePollDelayMs = Math.Clamp(settlePollDelayMs, 1, 100);
 
-        _dragTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(16)
-        };
-        _dragTimer.Tick += OnDragTimerTick;
+        _dragTimer = _uiDispatcher.CreateRenderTicker(OnDragTimerTick);
     }
 
     public void Initialize()
@@ -110,6 +154,9 @@ public sealed class SmartSnapService : ISmartSnapService
             ? AppSettings.AutoGridColorValue
             : settings.SmartSnapGridColorHex.Trim();
         _gridOpacity = Math.Clamp(settings.SmartSnapGridOpacity, 0.15, 0.85);
+        _lastOverlayState = OverlayRenderState.Hidden;
+        _cachedShiftTiles = null;
+        _cachedShiftTilesMonitorKey = string.Empty;
 
         bool needHooks = _smartSnapEnabled && (_edgeEnabled || _shiftGridEnabled);
         if (needHooks && !_hooksAcquired)
@@ -127,19 +174,19 @@ public sealed class SmartSnapService : ISmartSnapService
 
     private void OnMoveSizeStarted(nint hwnd)
     {
-        RunOnUiThread(() => HandleMoveSizeStarted(hwnd));
+        _uiDispatcher.BeginInvoke(() => HandleMoveSizeStarted(hwnd));
     }
 
     private void OnMoveSizeEnded(nint hwnd)
     {
-        RunOnUiThread(() => HandleMoveSizeEnded(hwnd));
+        _uiDispatcher.BeginInvoke(() => HandleMoveSizeEnded(hwnd));
     }
 
     private void OnWindowDestroyed(nint hwnd)
     {
         if (_dragHwnd == hwnd)
         {
-            RunOnUiThread(CancelDragSession);
+            _uiDispatcher.BeginInvoke(CancelDragSession);
         }
     }
 
@@ -150,37 +197,37 @@ public sealed class SmartSnapService : ISmartSnapService
             return;
         }
 
-        if (hwnd == nint.Zero || hwnd == _overlayWindow.Handle || !NativeMethods.IsWindow(hwnd))
+        if (hwnd == nint.Zero || hwnd == _overlayWindow.Handle || !_inputProbe.IsWindow(hwnd))
         {
             return;
         }
 
-        (uint pid, _, bool isElevated) = WindowInspector.GetProcessInfo(hwnd);
-        if (pid == 0 || pid == _currentPid || (isElevated && !WindowInspector.IsCurrentProcessElevated))
+        (uint pid, _, bool isElevated) = _inputProbe.GetProcessInfo(hwnd);
+        if (pid == 0 || pid == _inputProbe.CurrentProcessId || (isElevated && !_inputProbe.IsCurrentProcessElevated))
         {
             return;
         }
 
-        string className = WindowInspector.GetClassName(hwnd);
-        if (string.IsNullOrWhiteSpace(className) || ExcludedClassNames.Contains(className))
+        string className = _inputProbe.GetClassName(hwnd);
+        if (SystemWindowFilter.IsExcludedClass(className))
         {
             return;
         }
 
-        if (!NativeMethods.GetCursorPos(out POINT cursor))
+        if (!_inputProbe.TryGetCursorPos(out int cursorX, out int cursorY))
         {
             return;
         }
 
         // Отсекаем сессию ТОЛЬКО если курсор попал строго в рамку изменения размера (HTLEFT..HTBOTTOMRIGHT).
         // HTCLIENT и HTCAPTION (частый случай для Electron/Chromium) никогда не отсекаем.
-        int startHit = WindowInspector.QueryHitTest(hwnd, cursor.X, cursor.Y, timeoutMs: 50);
+        int startHit = _inputProbe.QueryHitTest(hwnd, cursorX, cursorY, timeoutMs: 50);
         if (WindowInspector.IsResizeHitCode(startHit))
         {
             return;
         }
 
-        if (!WindowInspector.TryGetBounds(hwnd, out WindowRect rawBounds, out _))
+        if (!_inputProbe.TryGetBounds(hwnd, out WindowRect rawBounds, out _))
         {
             return;
         }
@@ -201,23 +248,26 @@ public sealed class SmartSnapService : ISmartSnapService
         _activeMonitor = null;
         _pendingBoundaryZone = null;
         _lbuttonReleasedAtUtc = null;
+        _lastOverlayState = OverlayRenderState.Hidden;
         _dragTimer.Start();
     }
 
-    private void OnDragTimerTick(object? sender, EventArgs e)
+    private void OnDragTimerTick()
     {
-        if (_disposed || _dragHwnd == nint.Zero || !NativeMethods.IsWindow(_dragHwnd))
+        if (_disposed || _dragHwnd == nint.Zero || !_inputProbe.IsWindow(_dragHwnd))
         {
             CancelDragSession();
             return;
         }
 
+        DateTime nowUtc = _utcNowProvider();
+
         // Страховка по состоянию левой кнопки мыши: если отпущена > 150 мс назад без MoveSizeEnded (Esc / закрытие).
-        bool lbuttonDown = (NativeMethods.GetAsyncKeyState(NativeConstants.VK_LBUTTON) & 0x8000) != 0;
+        bool lbuttonDown = _inputProbe.IsKeyDown(NativeConstants.VK_LBUTTON);
         if (!lbuttonDown)
         {
-            _lbuttonReleasedAtUtc ??= DateTime.UtcNow;
-            if ((DateTime.UtcNow - _lbuttonReleasedAtUtc.Value).TotalMilliseconds >= 150)
+            _lbuttonReleasedAtUtc ??= nowUtc;
+            if ((nowUtc - _lbuttonReleasedAtUtc.Value).TotalMilliseconds >= LButtonReleaseGraceMs)
             {
                 CancelDragSession();
                 return;
@@ -228,7 +278,7 @@ public sealed class SmartSnapService : ISmartSnapService
             _lbuttonReleasedAtUtc = null;
         }
 
-        if (WindowInspector.TryGetBounds(_dragHwnd, out WindowRect currentRaw, out _))
+        if (_inputProbe.TryGetBounds(_dragHwnd, out WindowRect currentRaw, out _))
         {
             if (!_confirmedCaptionDrag && SnapZoneCalculator.IsResizeGeometryChange(_prevRawBounds, currentRaw))
             {
@@ -247,17 +297,17 @@ public sealed class SmartSnapService : ISmartSnapService
             _prevRawBounds = currentRaw;
         }
 
-        if (!NativeMethods.GetCursorPos(out POINT cursor))
+        if (!_inputProbe.TryGetCursorPos(out int cursorX, out int cursorY))
         {
             return;
         }
 
-        MonitorInfo? monitor = FindMonitorForCursor(cursor.X, cursor.Y);
+        MonitorInfo? monitor = FindMonitorForCursor(cursorX, cursorY);
         if (monitor is null)
         {
             _activeZone = null;
             _activeMonitor = null;
-            _overlayWindow.HideOverlay();
+            HideOverlayIfVisible();
             return;
         }
 
@@ -265,16 +315,34 @@ public sealed class SmartSnapService : ISmartSnapService
         if (modifierDown && _shiftGridEnabled)
         {
             _pendingBoundaryZone = null;
-            IReadOnlyList<SnapGridTile> tiles = SnapZoneCalculator.GetShiftGridTiles(monitor, _gridOptions);
-            SnapGridTile? hovered = SnapZoneCalculator.HitTestShiftGrid(cursor.X, cursor.Y, monitor, _gridOptions);
+            string monitorKey = $"{monitor.DeviceName}|{monitor.WorkArea.Left},{monitor.WorkArea.Top},{monitor.WorkArea.Width}x{monitor.WorkArea.Height}";
+            if (_cachedShiftTiles is null || !string.Equals(_cachedShiftTilesMonitorKey, monitorKey, StringComparison.Ordinal))
+            {
+                _cachedShiftTiles = SnapZoneCalculator.GetShiftGridTiles(monitor, _gridOptions);
+                _cachedShiftTilesMonitorKey = monitorKey;
+            }
+
+            IReadOnlyList<SnapGridTile> tiles = _cachedShiftTiles;
+            SnapGridTile? hovered = SnapZoneCalculator.HitTestShiftGrid(cursorX, cursorY, tiles);
             _activeMonitor = monitor;
             _activeZone = hovered?.TargetZone;
 
-            _overlayWindow.ShowShiftGrid(monitor, tiles, hovered, _gridColorHex, _gridOpacity, GetGridModifierLabel());
-            if (_overlayWindow.Handle != nint.Zero)
+            var nextState = new OverlayRenderState(
+                OverlayRenderMode.ShiftGrid,
+                monitor.DeviceName,
+                hovered?.TargetZone.Kind,
+                ModifierPressed: true);
+
+            if (nextState != _lastOverlayState)
             {
-                _eventMonitor.RegisterIgnoredWindow(_overlayWindow.Handle);
+                _overlayWindow.ShowShiftGrid(monitor, tiles, hovered, _gridColorHex, _gridOpacity, GetGridModifierLabel());
+                _lastOverlayState = nextState;
+                if (_overlayWindow.Handle != nint.Zero)
+                {
+                    _eventMonitor.RegisterIgnoredWindow(_overlayWindow.Handle);
+                }
             }
+
             return;
         }
 
@@ -282,30 +350,30 @@ public sealed class SmartSnapService : ISmartSnapService
         {
             _activeZone = null;
             _activeMonitor = null;
-            _overlayWindow.HideOverlay();
+            HideOverlayIfVisible();
             return;
         }
 
-        SnapZoneDefinition? edgeZone = SnapZoneCalculator.HitTestEdgeZone(cursor.X, cursor.Y, monitor);
+        SnapZoneDefinition? edgeZone = SnapZoneCalculator.HitTestEdgeZone(cursorX, cursorY, monitor);
         if (edgeZone is null)
         {
             _pendingBoundaryZone = null;
             _activeZone = null;
             _activeMonitor = null;
-            _overlayWindow.HideOverlay();
+            HideOverlayIfVisible();
             return;
         }
 
-        if (IsNearSharedMonitorEdge(cursor.X, cursor.Y, monitor))
+        if (IsNearSharedMonitorEdge(cursorX, cursorY, monitor))
         {
             if (_pendingBoundaryZone != edgeZone.Kind)
             {
                 _pendingBoundaryZone = edgeZone.Kind;
-                _pendingBoundarySinceUtc = DateTime.UtcNow;
+                _pendingBoundarySinceUtc = nowUtc;
                 return;
             }
 
-            if ((DateTime.UtcNow - _pendingBoundarySinceUtc).TotalMilliseconds < 40)
+            if ((nowUtc - _pendingBoundarySinceUtc).TotalMilliseconds < SharedEdgeHoldDelayMs)
             {
                 return;
             }
@@ -317,10 +385,21 @@ public sealed class SmartSnapService : ISmartSnapService
 
         _activeMonitor = monitor;
         _activeZone = edgeZone;
-        _overlayWindow.ShowEdgePreview(monitor, edgeZone, _gridColorHex, _gridOpacity);
-        if (_overlayWindow.Handle != nint.Zero)
+
+        var nextEdgeState = new OverlayRenderState(
+            OverlayRenderMode.EdgePreview,
+            monitor.DeviceName,
+            edgeZone.Kind,
+            ModifierPressed: false);
+
+        if (nextEdgeState != _lastOverlayState)
         {
-            _eventMonitor.RegisterIgnoredWindow(_overlayWindow.Handle);
+            _overlayWindow.ShowEdgePreview(monitor, edgeZone, _gridColorHex, _gridOpacity);
+            _lastOverlayState = nextEdgeState;
+            if (_overlayWindow.Handle != nint.Zero)
+            {
+                _eventMonitor.RegisterIgnoredWindow(_overlayWindow.Handle);
+            }
         }
     }
 
@@ -333,7 +412,7 @@ public sealed class SmartSnapService : ISmartSnapService
             _ => NativeConstants.VK_SHIFT
         };
 
-        return (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
+        return _inputProbe.IsKeyDown(vk);
     }
 
     private string GetGridModifierLabel()
@@ -359,7 +438,7 @@ public sealed class SmartSnapService : ISmartSnapService
 
         CancelDragSession();
 
-        if (zone is null || monitor is null || !NativeMethods.IsWindow(targetHwnd))
+        if (zone is null || monitor is null || !_inputProbe.IsWindow(targetHwnd))
         {
             return;
         }
@@ -371,16 +450,64 @@ public sealed class SmartSnapService : ISmartSnapService
     {
         try
         {
-            // Пауза 90 мс позволяет штатному Windows 11 Snap завершить возможный перехват у верхнего края.
-            await Task.Delay(90).ConfigureAwait(false);
-            if (_disposed || !NativeMethods.IsWindow(hwnd))
+            SavedWindowState targetState = zone.Kind == SnapZoneKind.FullWorkArea
+                ? SavedWindowState.Maximized
+                : SavedWindowState.Normal;
+
+            // Адаптивное ожидание завершения возможной анимации Aero Snap / Snap Layouts Win11:
+            // поллинг каждые 25 мс до двух одинаковых GetWindowRect (и IsZoomed) подряд, потолок 260 мс.
+            WindowRect? lastRect = _inputProbe.TryGetBounds(hwnd, out WindowRect initialRaw, out _) ? initialRaw : null;
+            bool lastZoomed = _inputProbe.IsZoomed(hwnd);
+            int stableCount = 0;
+            int waitedMs = 0;
+
+            while (waitedMs < MaxSettleWaitMs)
+            {
+                await Task.Delay(_settlePollDelayMs).ConfigureAwait(false);
+                waitedMs += _settlePollDelayMs;
+
+                if (_disposed || !_inputProbe.IsWindow(hwnd))
+                {
+                    return;
+                }
+
+                bool currentZoomed = _inputProbe.IsZoomed(hwnd);
+                WindowRect? currentRect = _inputProbe.TryGetBounds(hwnd, out WindowRect raw, out _) ? raw : null;
+
+                bool sameRect = lastRect is not null &&
+                                currentRect is not null &&
+                                lastRect.Left == currentRect.Left &&
+                                lastRect.Top == currentRect.Top &&
+                                lastRect.Width == currentRect.Width &&
+                                lastRect.Height == currentRect.Height;
+
+                if (sameRect && currentZoomed == lastZoomed)
+                {
+                    stableCount++;
+                    if (stableCount >= 2)
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    stableCount = 0;
+                }
+
+                lastRect = currentRect;
+                lastZoomed = currentZoomed;
+            }
+
+            if (_disposed || !_inputProbe.IsWindow(hwnd))
             {
                 return;
             }
 
-            SavedWindowState targetState = zone.Kind == SnapZoneKind.FullWorkArea
-                ? SavedWindowState.Maximized
-                : SavedWindowState.Normal;
+            // Если Windows 11 успел максимизировать окно при отпускании у верхнего края, снимаем максимизацию перед позиционированием.
+            if (targetState == SavedWindowState.Normal && _inputProbe.IsZoomed(hwnd))
+            {
+                _inputProbe.RestoreWindow(hwnd);
+            }
 
             WindowMoveStatus status = await _windowManipulator
                 .MoveWindowAsync(hwnd, zone.Bounds, monitor, targetState)
@@ -389,6 +516,11 @@ public sealed class SmartSnapService : ISmartSnapService
             if (status != WindowMoveStatus.Success)
             {
                 _logger.Warn($"Привязка окна 0x{hwnd:X} к зоне «{zone.DisplayName}» завершилась со статусом {status}.");
+            }
+
+            if (!_disposed && _inputProbe.IsWindow(hwnd))
+            {
+                SnapApplied?.Invoke(hwnd);
             }
         }
         catch (Exception ex)
@@ -433,13 +565,25 @@ public sealed class SmartSnapService : ISmartSnapService
                 continue;
             }
 
-            if (nearLeft && Math.Abs(other.Bounds.Right - current.Bounds.Left) <= 4) return true;
-            if (nearRight && Math.Abs(other.Bounds.Left - current.Bounds.Right) <= 4) return true;
-            if (nearTop && Math.Abs(other.Bounds.Bottom - current.Bounds.Top) <= 4) return true;
-            if (nearBottom && Math.Abs(other.Bounds.Top - current.Bounds.Bottom) <= 4) return true;
+            bool overlapY = cursorY >= other.Bounds.Top && cursorY < other.Bounds.Bottom;
+            bool overlapX = cursorX >= other.Bounds.Left && cursorX < other.Bounds.Right;
+
+            if (nearLeft && Math.Abs(other.Bounds.Right - current.Bounds.Left) <= 4 && overlapY) return true;
+            if (nearRight && Math.Abs(other.Bounds.Left - current.Bounds.Right) <= 4 && overlapY) return true;
+            if (nearTop && Math.Abs(other.Bounds.Bottom - current.Bounds.Top) <= 4 && overlapX) return true;
+            if (nearBottom && Math.Abs(other.Bounds.Top - current.Bounds.Bottom) <= 4 && overlapX) return true;
         }
 
         return false;
+    }
+
+    private void HideOverlayIfVisible()
+    {
+        if (_lastOverlayState.Mode != OverlayRenderMode.Hidden)
+        {
+            _lastOverlayState = OverlayRenderState.Hidden;
+            _overlayWindow.HideOverlay();
+        }
     }
 
     private void CancelDragSession()
@@ -452,19 +596,95 @@ public sealed class SmartSnapService : ISmartSnapService
         _activeMonitor = null;
         _pendingBoundaryZone = null;
         _lbuttonReleasedAtUtc = null;
+        _lastOverlayState = OverlayRenderState.Hidden;
+        _cachedShiftTiles = null;
+        _cachedShiftTilesMonitorKey = string.Empty;
         _overlayWindow.HideOverlay();
     }
 
-    private static void RunOnUiThread(Action action)
+    public async Task ShowGridPreviewAsync(TimeSpan duration, CancellationToken ct = default)
     {
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
+        if (_disposed || _dragHwnd != nint.Zero || duration <= TimeSpan.Zero)
         {
-            action();
             return;
         }
 
-        dispatcher.BeginInvoke(action);
+        MonitorInfo? monitor = null;
+        if (_inputProbe.TryGetCursorPos(out int x, out int y))
+        {
+            monitor = _monitorService.GetMonitorAtPoint(x, y);
+        }
+
+        monitor ??= _monitorService.GetMonitors().FirstOrDefault();
+        if (monitor is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<SnapGridTile> tiles = SnapZoneCalculator.GetShiftGridTiles(monitor, _gridOptions);
+        if (tiles.Count == 0)
+        {
+            return;
+        }
+
+        CancellationTokenSource localCts;
+        lock (_previewSync)
+        {
+            _previewCts?.Cancel();
+            _previewCts?.Dispose();
+            localCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _previewCts = localCts;
+        }
+
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            if (_disposed || _dragHwnd != nint.Zero)
+            {
+                return;
+            }
+
+            _overlayWindow.ShowShiftGrid(
+                monitor,
+                tiles,
+                hoveredTile: null,
+                _gridColorHex,
+                _gridOpacity,
+                GetGridModifierLabel());
+        });
+
+        try
+        {
+            await Task.Delay(duration, localCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Отмена или повторный клик — просто закрываем оверлей, если он актуален.
+        }
+        finally
+        {
+            bool isCurrent;
+            lock (_previewSync)
+            {
+                isCurrent = ReferenceEquals(_previewCts, localCts);
+                if (isCurrent)
+                {
+                    _previewCts = null;
+                }
+            }
+
+            localCts.Dispose();
+
+            if (isCurrent && !_disposed && _dragHwnd == nint.Zero)
+            {
+                _uiDispatcher.BeginInvoke(() =>
+                {
+                    if (!_disposed && _dragHwnd == nint.Zero)
+                    {
+                        _overlayWindow.HideOverlay();
+                    }
+                });
+            }
+        }
     }
 
     public void Dispose()
@@ -475,8 +695,14 @@ public sealed class SmartSnapService : ISmartSnapService
         }
 
         _disposed = true;
-        _dragTimer.Stop();
-        _dragTimer.Tick -= OnDragTimerTick;
+        lock (_previewSync)
+        {
+            _previewCts?.Cancel();
+            _previewCts?.Dispose();
+            _previewCts = null;
+        }
+
+        _dragTimer.Dispose();
 
         if (_initialized)
         {
@@ -491,7 +717,7 @@ public sealed class SmartSnapService : ISmartSnapService
             _hooksAcquired = false;
         }
 
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
             if (_overlayWindow.Handle != nint.Zero)
             {

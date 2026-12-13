@@ -24,8 +24,10 @@ public sealed class StorageService : IStorageService
 
     private readonly IAppLogger _logger;
     private readonly object _sync = new();
+    private AppSettings? _cachedSettings;
 
     public string DataDirectory { get; }
+    public event Action<AppSettings>? SettingsChanged;
     private string PresetsPath => Path.Combine(DataDirectory, "presets.json");
     private string SettingsPath => Path.Combine(DataDirectory, "settings.json");
 
@@ -38,13 +40,79 @@ public sealed class StorageService : IStorageService
         Directory.CreateDirectory(DataDirectory);
     }
 
-    public PresetsFile LoadPresets() => LoadOrDefault(PresetsPath, () => new PresetsFile());
+    public PresetsFile LoadPresets()
+    {
+        PresetsFile file = LoadOrDefault(PresetsPath, () => new PresetsFile());
+        file.Presets ??= [];
+        foreach (Preset preset in file.Presets)
+        {
+            preset.Windows ??= [];
+            preset.Actions ??= [];
+        }
+
+        return file;
+    }
 
     public void SavePresets(PresetsFile file) => SaveAtomic(PresetsPath, file);
 
     public AppSettings LoadSettings()
     {
-        AppSettings settings = LoadOrDefault(SettingsPath, () => new AppSettings());
+        lock (_sync)
+        {
+            return EnsureSettingsLoadedLocked().Clone();
+        }
+    }
+
+    public void SaveSettings(AppSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        AppSettings snapshot;
+        lock (_sync)
+        {
+            AppSettings normalized = settings.Clone();
+            NormalizeSettings(normalized);
+            SaveAtomicLocked(SettingsPath, normalized);
+            _cachedSettings = normalized;
+            snapshot = normalized.Clone();
+        }
+
+        SettingsChanged?.Invoke(snapshot);
+    }
+
+    public AppSettings UpdateSettings(Action<AppSettings> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+
+        AppSettings snapshot;
+        lock (_sync)
+        {
+            AppSettings current = EnsureSettingsLoadedLocked();
+            AppSettings working = current.Clone();
+            mutate(working);
+            NormalizeSettings(working);
+            SaveAtomicLocked(SettingsPath, working);
+            _cachedSettings = working;
+            snapshot = working.Clone();
+        }
+
+        if (SettingsChanged is { } handlers)
+        {
+            handlers.Invoke(snapshot.Clone());
+        }
+
+        return snapshot;
+    }
+
+    private AppSettings EnsureSettingsLoadedLocked()
+    {
+        if (_cachedSettings is not null)
+        {
+            return _cachedSettings;
+        }
+
+        AppSettings settings = LoadOrDefaultLocked(SettingsPath, () => new AppSettings());
+        bool migrated = false;
         if (settings.QuickSwitcherEnabled &&
             settings.QuickSwitcherHotkey is { } qsHotkey &&
             qsHotkey.Modifiers == (HotkeyModifiers.Control | HotkeyModifiers.Alt) &&
@@ -52,20 +120,28 @@ public sealed class StorageService : IStorageService
         {
             // Автоматическое обновление старого дефолтного хоткея Ctrl+Alt+Space на Alt+~.
             settings.QuickSwitcherHotkey = HotkeyBinding.CreateDefaultQuickSwitcher();
-            SaveSettings(settings);
+            migrated = true;
         }
 
+        NormalizeSettings(settings);
+        if (migrated)
+        {
+            SaveAtomicLocked(SettingsPath, settings);
+        }
+
+        _cachedSettings = settings;
+        return _cachedSettings;
+    }
+
+    private static void NormalizeSettings(AppSettings settings)
+    {
         settings.TitleButtonExcludedProcesses ??= [];
 
         if (!AppSettings.AllowedUpdateCheckIntervalsHours.Contains(settings.UpdateCheckIntervalHours))
         {
             settings.UpdateCheckIntervalHours = 6;
         }
-
-        return settings;
     }
-
-    public void SaveSettings(AppSettings settings) => SaveAtomic(SettingsPath, settings);
 
     public async Task ExportPresetsAsync(string filePath, IEnumerable<Preset> presets)
     {
@@ -229,35 +305,54 @@ public sealed class StorageService : IStorageService
     {
         lock (_sync)
         {
-            if (!File.Exists(path))
+            return LoadOrDefaultLocked(path, fallbackFactory);
+        }
+    }
+
+    private T LoadOrDefaultLocked<T>(string path, Func<T> fallbackFactory)
+    {
+        if (!File.Exists(path))
+        {
+            return fallbackFactory();
+        }
+
+        try
+        {
+            string json = File.ReadAllText(path, Utf8NoBom);
+            if (string.IsNullOrWhiteSpace(json))
             {
+                _logger.Warn($"Файл {Path.GetFileName(path)} пуст, создаётся резервная копия и применяются значения по умолчанию.");
+                TryBackupCorruptedFile(path);
                 return fallbackFactory();
             }
 
-            try
+            T? deserialized = JsonSerializer.Deserialize<T>(json, JsonOptions);
+            if (deserialized is null)
             {
-                string json = File.ReadAllText(path, Utf8NoBom);
-                if (string.IsNullOrWhiteSpace(json))
-                {
-                    return fallbackFactory();
-                }
-
-                return JsonSerializer.Deserialize<T>(json, JsonOptions) ?? fallbackFactory();
-            }
-            catch (Exception ex)
-            {
-                _logger.Error($"Ошибка чтения {Path.GetFileName(path)}, создаётся резервная копия", ex);
-                try
-                {
-                    File.Copy(path, path + ".bak", overwrite: true);
-                }
-                catch (Exception backupEx)
-                {
-                    _logger.Warn($"Не удалось создать резервную копию повреждённого файла {Path.GetFileName(path)}: {backupEx.Message}");
-                }
-
+                _logger.Warn($"Файл {Path.GetFileName(path)} десериализовался в null, создаётся резервная копия.");
+                TryBackupCorruptedFile(path);
                 return fallbackFactory();
             }
+
+            return deserialized;
+        }
+        catch (Exception ex)
+        {
+            _logger.Error($"Ошибка чтения {Path.GetFileName(path)}, создаётся резервная копия", ex);
+            TryBackupCorruptedFile(path);
+            return fallbackFactory();
+        }
+    }
+
+    private void TryBackupCorruptedFile(string path)
+    {
+        try
+        {
+            File.Copy(path, path + ".bak", overwrite: true);
+        }
+        catch (Exception backupEx)
+        {
+            _logger.Warn($"Не удалось создать резервную копию повреждённого файла {Path.GetFileName(path)}: {backupEx.Message}");
         }
     }
 
@@ -265,11 +360,16 @@ public sealed class StorageService : IStorageService
     {
         lock (_sync)
         {
-            Directory.CreateDirectory(DataDirectory);
-            string tempPath = path + ".tmp";
-            string json = JsonSerializer.Serialize(data, JsonOptions);
-            File.WriteAllText(tempPath, json, Utf8NoBom);
-            File.Move(tempPath, path, overwrite: true);
+            SaveAtomicLocked(path, data);
         }
+    }
+
+    private void SaveAtomicLocked<T>(string path, T data)
+    {
+        Directory.CreateDirectory(DataDirectory);
+        string tempPath = path + ".tmp";
+        string json = JsonSerializer.Serialize(data, JsonOptions);
+        File.WriteAllText(tempPath, json, Utf8NoBom);
+        File.Move(tempPath, path, overwrite: true);
     }
 }

@@ -6,6 +6,8 @@ namespace DeskCast.Core.Services.Interfaces;
 public interface IWindowEventMonitorService : IDisposable
 {
     event Action<nint>? ForegroundChanged;
+    event Action? MenuStarted;
+    event Action? MenuEnded;
     event Action<nint>? MoveSizeStarted;
     event Action<nint>? MoveSizeEnded;
     event Action<nint>? WindowLocationChanged;
@@ -13,6 +15,12 @@ public interface IWindowEventMonitorService : IDisposable
     event Action<nint>? WindowRestored;
     event Action<nint>? WindowDestroyed;
     event Action<nint, bool>? WindowCloakChanged;
+
+    /// <summary>
+    /// Активное отслеживаемое окно для событий EVENT_OBJECT_LOCATIONCHANGE.
+    /// События перемещения от других (фоновых) окон отбрасываются немедленно.
+    /// </summary>
+    nint TrackedLocationHwnd { get; set; }
 
     void Acquire();
     void Release();

@@ -35,9 +35,30 @@ internal static class ShellIconInterop
         }
 
         nint result = nint.Zero;
+        bool timedOut = false;
+        object sync = new();
+
         var thread = new Thread(() =>
         {
-            result = ExtractInSta(appUserModelId, size, logger);
+            nint extracted = ExtractInSta(appUserModelId, size, logger);
+            bool deleteImmediately = false;
+
+            lock (sync)
+            {
+                if (Volatile.Read(ref timedOut))
+                {
+                    deleteImmediately = extracted != nint.Zero;
+                }
+                else
+                {
+                    result = extracted;
+                }
+            }
+
+            if (deleteImmediately)
+            {
+                NativeMethods.DeleteObject(extracted);
+            }
         })
         {
             IsBackground = true,
@@ -48,6 +69,22 @@ internal static class ShellIconInterop
 
         if (!thread.Join(TimeSpan.FromMilliseconds(2000)))
         {
+            nint orphanedBitmap = nint.Zero;
+            lock (sync)
+            {
+                Volatile.Write(ref timedOut, true);
+                if (result != nint.Zero)
+                {
+                    orphanedBitmap = result;
+                    result = nint.Zero;
+                }
+            }
+
+            if (orphanedBitmap != nint.Zero)
+            {
+                NativeMethods.DeleteObject(orphanedBitmap);
+            }
+
             logger?.Warn($"Таймаут извлечения иконки UWP для {appUserModelId}.");
             return nint.Zero;
         }

@@ -25,6 +25,7 @@ public sealed class PresetApplierExtraPolicyTests
         public WindowRect GetVirtualScreenBounds() => _monitors[0].Bounds;
         public MonitorInfo? GetMonitorForWindow(nint hwnd) => _monitors[0];
         public MonitorInfo? GetMonitorAtPoint(int x, int y) => _monitors[0];
+        public void InvalidateCache() { }
     }
 
     private sealed class StubWindowEnumerator : IWindowEnumerator
@@ -97,10 +98,17 @@ public sealed class PresetApplierExtraPolicyTests
     private sealed class StubStorageService : IStorageService
     {
         public string DataDirectory => string.Empty;
+        public event Action<AppSettings>? SettingsChanged { add { } remove { } }
         public PresetsFile LoadPresets() => new();
         public void SavePresets(PresetsFile file) { }
         public AppSettings LoadSettings() => new();
         public void SaveSettings(AppSettings settings) { }
+        public AppSettings UpdateSettings(Action<AppSettings> mutate)
+        {
+            var settings = new AppSettings();
+            mutate(settings);
+            return settings;
+        }
         public Task ExportPresetsAsync(string filePath, IEnumerable<Preset> presets) => Task.CompletedTask;
         public Task<IReadOnlyList<Preset>> ImportPresetsAsync(string filePath) =>
             Task.FromResult<IReadOnlyList<Preset>>([]);
@@ -140,6 +148,7 @@ public sealed class PresetApplierExtraPolicyTests
     private sealed class NullLogger : IAppLogger
     {
         public string LogFilePath => string.Empty;
+        public bool VerboseEnabled { get; set; }
         public void Info(string message) { }
         public void Warn(string message) { }
         public void Error(string message, Exception? exception = null) { }

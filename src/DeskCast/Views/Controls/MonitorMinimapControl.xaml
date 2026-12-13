@@ -4,7 +4,7 @@
              SnapsToDevicePixels="True"
              UseLayoutRounding="True">
     <Border CornerRadius="8"
-            Background="{DynamicResource LayerFillColorDefaultBrush}"
+            Background="{DynamicResource MinimapCanvasBackgroundBrush}"
             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
             BorderThickness="1"
             ClipToBounds="True">

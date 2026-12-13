@@ -40,6 +40,11 @@ public partial class App : Application
 
         bool isUpdated = e.Args.Any(a => string.Equals(a, "--updated", StringComparison.OrdinalIgnoreCase));
         bool hasMinimizedArg = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
+        bool hasDebugArg = e.Args.Any(a => string.Equals(a, "--debug", StringComparison.OrdinalIgnoreCase));
+        if (hasDebugArg)
+        {
+            _logger.VerboseEnabled = true;
+        }
 
         try
         {
@@ -66,15 +71,21 @@ public partial class App : Application
 
             CleanupUpdateArtifactsInBackground(Environment.ProcessPath, _logger);
 
-            ApplicationThemeManager.Apply(ApplicationTheme.Dark, WindowBackdropType.Mica, updateAccent: false);
-            ApplicationAccentColorManager.Apply(Color.FromRgb(0x25, 0x63, 0xEB), ApplicationTheme.Dark);
-
             var services = new ServiceCollection();
             ConfigureServices(services, _logger);
             _serviceProvider = services.BuildServiceProvider();
 
             var storage = _serviceProvider.GetRequiredService<IStorageService>();
             var settings = storage.LoadSettings();
+            _serviceProvider.GetRequiredService<IThemeService>().Initialize(settings);
+            _logger.VerboseEnabled = hasDebugArg || settings.VerboseLoggingEnabled || _logger.VerboseEnabled;
+            storage.SettingsChanged += updated =>
+            {
+                if (_logger is not null)
+                {
+                    _logger.VerboseEnabled = hasDebugArg || updated.VerboseLoggingEnabled;
+                }
+            };
 
             bool startMinimized = hasMinimizedArg && settings.StartMinimizedToTray;
 
@@ -157,7 +168,8 @@ public partial class App : Application
             return;
         }
 
-        string oldPath = processPath + ".old";
+        string? directory = Path.GetDirectoryName(processPath);
+        string exeFileName = Path.GetFileName(processPath);
         string newPath = processPath + ".new";
 
         _ = Task.Run(async () =>
@@ -174,26 +186,57 @@ public partial class App : Application
                 }
             }
 
-            if (!File.Exists(oldPath))
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
             {
                 return;
             }
 
-            for (int attempt = 0; attempt < 15; attempt++)
+            var cleanupTargets = new List<string>();
+            string primaryOldPath = processPath + ".old";
+            if (File.Exists(primaryOldPath))
             {
-                try
+                cleanupTargets.Add(primaryOldPath);
+            }
+
+            try
+            {
+                foreach (string extraBackup in Directory.EnumerateFiles(directory, $"{exeFileName}.old.*"))
                 {
-                    File.Delete(oldPath);
-                    logger.Info("Предыдущая версия исполняемого файла (.old) успешно удалена.");
-                    return;
+                    cleanupTargets.Add(extraBackup);
                 }
-                catch (Exception) when (attempt < 14)
+
+                foreach (string failedTarget in Directory.EnumerateFiles(directory, $"{exeFileName}.failed.*"))
                 {
-                    await Task.Delay(200).ConfigureAwait(false);
+                    cleanupTargets.Add(failedTarget);
                 }
-                catch (Exception ex)
+            }
+            catch (Exception ex)
+            {
+                logger.Warn($"Не удалось перечислить временные файлы обновления: {ex.Message}");
+            }
+
+            foreach (string targetPath in cleanupTargets)
+            {
+                for (int attempt = 0; attempt < 15; attempt++)
                 {
-                    logger.Warn($"Не удалось удалить {Path.GetFileName(oldPath)}: {ex.Message}");
+                    try
+                    {
+                        if (File.Exists(targetPath))
+                        {
+                            File.Delete(targetPath);
+                            logger.Info($"Временный файл обновления {Path.GetFileName(targetPath)} успешно удалён.");
+                        }
+
+                        break;
+                    }
+                    catch (Exception) when (attempt < 14)
+                    {
+                        await Task.Delay(200).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.Warn($"Не удалось удалить {Path.GetFileName(targetPath)}: {ex.Message}");
+                    }
                 }
             }
         });
@@ -214,12 +257,15 @@ public partial class App : Application
 
         if (_serviceProvider is not null)
         {
+            _serviceProvider.GetService<SettingsViewModel>()?.Dispose();
+            _serviceProvider.GetService<MainViewModel>()?.Dispose();
             _serviceProvider.GetService<IUpdateService>()?.Dispose();
             _serviceProvider.GetService<ITrayNotificationService>()?.Dispose();
             _serviceProvider.GetService<IDisplayChangeMonitorService>()?.Dispose();
             _serviceProvider.GetService<ITitleButtonService>()?.Dispose();
             _serviceProvider.GetService<ISmartSnapService>()?.Dispose();
             _serviceProvider.GetService<IWindowEventMonitorService>()?.Dispose();
+            _serviceProvider.GetService<IThemeService>()?.Dispose();
             _serviceProvider.GetService<IHotkeyService>()?.Dispose();
             _logger?.Info("Завершение работы DeskCast.");
             _serviceProvider.Dispose();
@@ -269,6 +315,9 @@ public partial class App : Application
     private static void ConfigureServices(IServiceCollection services, IAppLogger logger)
     {
         services.AddSingleton(logger);
+        services.AddSingleton<IUiDispatcher, WpfUiDispatcher>();
+        services.AddSingleton<IThemeService, ThemeService>();
+        services.AddSingleton<IWindowInputProbe>(NativeWindowInputProbe.Instance);
         services.AddSingleton<IStorageService, StorageService>();
         services.AddSingleton<IAutostartService, AutostartService>();
         services.AddSingleton<IMonitorService, MonitorService>();
@@ -288,7 +337,9 @@ public partial class App : Application
         services.AddSingleton<IIconService, IconService>();
 
         services.AddSingleton<SnapOverlayWindow>();
+        services.AddSingleton<ISnapOverlayView>(sp => sp.GetRequiredService<SnapOverlayWindow>());
         services.AddSingleton<TitleButtonWindow>();
+        services.AddSingleton<ITitleButtonView>(sp => sp.GetRequiredService<TitleButtonWindow>());
 
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<SettingsViewModel>();

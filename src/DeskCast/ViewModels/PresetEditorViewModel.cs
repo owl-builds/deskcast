@@ -1,10 +1,15 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DeskCast.Core.Models;
 using DeskCast.Core.Services;
 using DeskCast.Core.Services.Interfaces;
+using Microsoft.Win32;
 
 namespace DeskCast.ViewModels;
 
@@ -88,14 +93,22 @@ public sealed partial class WindowSnapshotItemViewModel : ObservableObject
 /// <summary>
 /// ViewModel редактора выбранного пресета.
 /// </summary>
-public sealed partial class PresetEditorViewModel : ObservableObject
+public sealed partial class PresetEditorViewModel : ObservableObject, IDisposable
 {
+    public static readonly TimeSpan DefaultNameSaveDebounceDelay = TimeSpan.FromMilliseconds(350);
+
     private readonly Preset _preset;
     private readonly Func<Preset, bool> _onSaveRequested;
+    private readonly Action<Preset>? _onHotkeySaved;
     private readonly Func<Guid, HotkeyBinding?, bool> _hasHotkeyConflict;
     private readonly IAudioDeviceService? _audioDeviceService;
+    private readonly TimeSpan _nameSaveDebounceDelay;
+    private readonly object _debounceSync = new();
+    private Timer? _nameSaveDebounceTimer;
+    private bool _hasPendingNameSave;
     private bool _syncingSelection;
     private bool _suppressAudioSave;
+    private bool _disposed;
 
     public static IReadOnlyList<ExtraWindowsPolicyOption> PolicyOptions { get; } =
     [
@@ -107,7 +120,7 @@ public sealed partial class PresetEditorViewModel : ObservableObject
     public static IReadOnlyList<PresetActionKindOption> ActionKindOptions { get; } =
     [
         new(PresetActionKind.OpenUrl, "Открыть сайт", "Например, https://github.com"),
-        new(PresetActionKind.RunCommand, "Запустить программу или файл", "Путь к .exe, скрипту или команде")
+        new(PresetActionKind.RunCommand, "Запустить файл", "Путь к .exe, скрипту или команде")
     ];
 
     [ObservableProperty]
@@ -166,10 +179,23 @@ public sealed partial class PresetEditorViewModel : ObservableObject
     private string _newActionArguments = string.Empty;
 
     [ObservableProperty]
+    private string _newActionLabel = string.Empty;
+
+    [ObservableProperty]
     private string? _newActionError;
 
     public string NewActionTargetPlaceholder =>
         ActionKindOptions.FirstOrDefault(o => o.Kind == NewActionKind)?.TargetPlaceholder ?? "Адрес или путь";
+
+    partial void OnNewActionKindChanged(PresetActionKind value)
+    {
+        NewActionError = null;
+    }
+
+    partial void OnNewActionTargetChanged(string value)
+    {
+        NewActionError = null;
+    }
 
     [RelayCommand]
     private void SelectMinimapTab() => ActiveTabIndex = 0;
@@ -194,12 +220,16 @@ public sealed partial class PresetEditorViewModel : ObservableObject
         IIconService iconService,
         Func<Preset, bool> onSaveRequested,
         Func<Guid, HotkeyBinding?, bool> hasHotkeyConflict,
-        IAudioDeviceService? audioDeviceService = null)
+        IAudioDeviceService? audioDeviceService = null,
+        Action<Preset>? onHotkeySaved = null,
+        TimeSpan? nameSaveDebounceDelay = null)
     {
         _preset = preset;
         _onSaveRequested = onSaveRequested;
+        _onHotkeySaved = onHotkeySaved;
         _hasHotkeyConflict = hasHotkeyConflict;
         _audioDeviceService = audioDeviceService;
+        _nameSaveDebounceDelay = nameSaveDebounceDelay ?? DefaultNameSaveDebounceDelay;
         _name = preset.Name;
         _hotkey = preset.Hotkey?.Clone();
         _extraWindowsPolicy = preset.ExtraWindowsPolicy;
@@ -207,21 +237,14 @@ public sealed partial class PresetEditorViewModel : ObservableObject
         foreach (WindowSnapshot win in preset.Windows)
         {
             var item = new WindowSnapshotItemViewModel(win, iconService.GetIcon(win));
-            item.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(WindowSnapshotItemViewModel.IsEnabled))
-                {
-                    MinimapRefreshToken++;
-                }
-                Save();
-            };
+            item.PropertyChanged += OnWindowItemPropertyChanged;
             Windows.Add(item);
         }
 
         _preset.Actions ??= [];
         foreach (PresetAction action in _preset.Actions)
         {
-            action.PropertyChanged += (_, _) => Save();
+            action.PropertyChanged += OnActionPropertyChanged;
             Actions.Add(action);
         }
 
@@ -229,23 +252,134 @@ public sealed partial class PresetEditorViewModel : ObservableObject
         SelectedWindow = Windows.FirstOrDefault();
     }
 
+    private void OnWindowItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(WindowSnapshotItemViewModel.IsEnabled))
+        {
+            MinimapRefreshToken++;
+        }
+
+        SaveMetadataOnly();
+    }
+
+    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(PresetAction.IsEnabled))
+        {
+            _preset.NotifyMetadataIndicatorsChanged();
+        }
+
+        SaveMetadataOnly();
+    }
+
     partial void OnNameChanged(string value)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _preset.Name = string.IsNullOrWhiteSpace(value) ? "Без названия" : value.Trim();
-        Save();
+        ScheduleDebouncedNameSave();
     }
 
     public void NormalizeNameOnBlur()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         string normalized = string.IsNullOrWhiteSpace(Name) ? "Без названия" : Name.Trim();
         if (!string.Equals(Name, normalized, StringComparison.Ordinal))
         {
             Name = normalized;
         }
+
+        FlushPendingSave();
+    }
+
+    public void FlushPendingSave()
+    {
+        bool shouldSave;
+        lock (_debounceSync)
+        {
+            _nameSaveDebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            shouldSave = _hasPendingNameSave && !_disposed;
+            _hasPendingNameSave = false;
+        }
+
+        if (shouldSave)
+        {
+            SaveMetadataOnly();
+        }
+    }
+
+    private void ScheduleDebouncedNameSave()
+    {
+        if (_nameSaveDebounceDelay <= TimeSpan.Zero)
+        {
+            SaveMetadataOnly();
+            return;
+        }
+
+        lock (_debounceSync)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _hasPendingNameSave = true;
+            if (_nameSaveDebounceTimer is null)
+            {
+                _nameSaveDebounceTimer = new Timer(
+                    OnNameSaveDebounceElapsed,
+                    null,
+                    _nameSaveDebounceDelay,
+                    Timeout.InfiniteTimeSpan);
+            }
+            else
+            {
+                _nameSaveDebounceTimer.Change(_nameSaveDebounceDelay, Timeout.InfiniteTimeSpan);
+            }
+        }
+    }
+
+    private void OnNameSaveDebounceElapsed(object? state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Dispatcher? dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(FlushPendingSave);
+            return;
+        }
+
+        FlushPendingSave();
     }
 
     partial void OnHotkeyChanged(HotkeyBinding? value)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         if (value is not null && value.IsValid && _hasHotkeyConflict(_preset.Id, value))
         {
             HotkeyConflictMessage = $"Комбинация {value.DisplayText} уже назначена другому пресету или быстрому выбору.";
@@ -254,18 +388,23 @@ public sealed partial class PresetEditorViewModel : ObservableObject
 
         HotkeyConflictMessage = null;
         _preset.Hotkey = value?.Clone();
-        Save();
+        SaveHotkey();
     }
 
     partial void OnExtraWindowsPolicyChanged(ExtraWindowsPolicy value)
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _preset.ExtraWindowsPolicy = value;
-        Save();
+        SaveMetadataOnly();
     }
 
     partial void OnSelectedAudioDeviceIdChanged(string? value)
     {
-        if (_suppressAudioSave)
+        if (_suppressAudioSave || _disposed)
         {
             return;
         }
@@ -275,8 +414,9 @@ public sealed partial class PresetEditorViewModel : ObservableObject
 
         _preset.AudioOutputDeviceId = string.IsNullOrWhiteSpace(value) ? null : value;
         _preset.AudioOutputDeviceName = string.IsNullOrWhiteSpace(value) ? null : chosen?.RawName;
+        _preset.NotifyMetadataIndicatorsChanged();
         OnPropertyChanged(nameof(ActionsTabTitle));
-        Save();
+        SaveMetadataOnly();
     }
 
     [RelayCommand]
@@ -318,6 +458,27 @@ public sealed partial class PresetEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void BrowseActionTarget()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Выберите программу, скрипт или файл",
+            Filter = "Программы и скрипты (*.exe;*.bat;*.cmd;*.ps1;*.lnk)|*.exe;*.bat;*.cmd;*.ps1;*.lnk|Все файлы (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        NewActionTarget = dialog.FileName;
+        if (string.IsNullOrWhiteSpace(NewActionLabel))
+        {
+            NewActionLabel = Path.GetFileNameWithoutExtension(dialog.FileName);
+        }
+    }
+
+    [RelayCommand]
     private void AddAction()
     {
         NewActionError = null;
@@ -350,19 +511,22 @@ public sealed partial class PresetEditorViewModel : ObservableObject
             IsEnabled = true,
             Kind = NewActionKind,
             Target = target,
+            Label = string.IsNullOrWhiteSpace(NewActionLabel) ? null : NewActionLabel.Trim(),
             Arguments = NewActionKind == PresetActionKind.RunCommand && !string.IsNullOrWhiteSpace(NewActionArguments)
                 ? NewActionArguments.Trim()
                 : null
         };
 
-        action.PropertyChanged += (_, _) => Save();
+        action.PropertyChanged += OnActionPropertyChanged;
         _preset.Actions.Add(action);
         Actions.Add(action);
+        _preset.NotifyMetadataIndicatorsChanged();
 
         NewActionTarget = string.Empty;
         NewActionArguments = string.Empty;
+        NewActionLabel = string.Empty;
         OnPropertyChanged(nameof(ActionsTabTitle));
-        Save();
+        SaveMetadataOnly();
     }
 
     [RelayCommand]
@@ -375,9 +539,11 @@ public sealed partial class PresetEditorViewModel : ObservableObject
 
         if (Actions.Remove(action))
         {
+            action.PropertyChanged -= OnActionPropertyChanged;
             _preset.Actions.Remove(action);
+            _preset.NotifyMetadataIndicatorsChanged();
             OnPropertyChanged(nameof(ActionsTabTitle));
-            Save();
+            SaveMetadataOnly();
         }
     }
 
@@ -415,6 +581,7 @@ public sealed partial class PresetEditorViewModel : ObservableObject
     {
         if (Windows.Remove(item))
         {
+            item.PropertyChanged -= OnWindowItemPropertyChanged;
             _preset.Windows.Remove(item.Model);
             _preset.NotifyWindowsCountChanged();
             if (SelectedWindow?.Id == item.Id)
@@ -423,13 +590,70 @@ public sealed partial class PresetEditorViewModel : ObservableObject
             }
             MinimapRefreshToken++;
             OnPropertyChanged(nameof(WindowsTabTitle));
-            Save();
+            SaveMetadataOnly();
         }
     }
 
-    private void Save()
+    private void SaveMetadataOnly()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CancelPendingNameSaveTimer();
         _preset.UpdatedAtUtc = DateTime.UtcNow;
         _onSaveRequested(_preset);
+    }
+
+    private void SaveHotkey()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CancelPendingNameSaveTimer();
+        _preset.UpdatedAtUtc = DateTime.UtcNow;
+        _onSaveRequested(_preset);
+        _onHotkeySaved?.Invoke(_preset);
+    }
+
+    private void CancelPendingNameSaveTimer()
+    {
+        lock (_debounceSync)
+        {
+            _hasPendingNameSave = false;
+            _nameSaveDebounceTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Сначала сбрасываем отложенное сохранение имени, чтобы не потерять правку при смене пресета.
+        FlushPendingSave();
+
+        lock (_debounceSync)
+        {
+            _disposed = true;
+            _hasPendingNameSave = false;
+            _nameSaveDebounceTimer?.Dispose();
+            _nameSaveDebounceTimer = null;
+        }
+
+        foreach (WindowSnapshotItemViewModel item in Windows)
+        {
+            item.PropertyChanged -= OnWindowItemPropertyChanged;
+        }
+
+        foreach (PresetAction action in Actions)
+        {
+            action.PropertyChanged -= OnActionPropertyChanged;
+        }
     }
 }

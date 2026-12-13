@@ -6,32 +6,15 @@ using System.Windows.Shapes;
 using DeskCast.Core.Models;
 using DeskCast.Core.Services;
 using DeskCast.Core.Services.Interfaces;
+using Wpf.Ui.Appearance;
 
 namespace DeskCast.Views.Controls;
 
 /// <summary>
-/// Интерактивная пропорциональная миникарта мониторов и окон пресета в стиле Fluent Dark.
+/// Интерактивная пропорциональная миникарта мониторов и окон пресета, адаптирующаяся к теме оформления.
 /// </summary>
 public partial class MonitorMinimapControl : UserControl
 {
-    private static readonly SolidColorBrush MonitorBodyBrush = CreateFrozenBrush(0xFF, 0x16, 0x19, 0x22);
-    private static readonly SolidColorBrush MonitorBorderBrush = CreateFrozenBrush(0xFF, 0x33, 0x3B, 0x4F);
-    private static readonly SolidColorBrush MonitorPrimaryBorderBrush = CreateFrozenBrush(0xFF, 0x47, 0x55, 0x69);
-    private static readonly SolidColorBrush TaskbarBrush = CreateFrozenBrush(0x88, 0x2A, 0x32, 0x44);
-    private static readonly SolidColorBrush MonitorLabelBrush = CreateFrozenBrush(0xCC, 0x9C, 0xA3, 0xAF);
-
-    private static readonly SolidColorBrush WindowNormalBg = CreateFrozenBrush(0xEA, 0x1F, 0x29, 0x37);
-    private static readonly SolidColorBrush WindowHoverBg = CreateFrozenBrush(0xF5, 0x27, 0x35, 0x49);
-    private static readonly SolidColorBrush WindowSelectedBg = CreateFrozenBrush(0xF5, 0x1E, 0x3A, 0x5F);
-    private static readonly SolidColorBrush WindowDisabledBg = CreateFrozenBrush(0x88, 0x18, 0x1E, 0x29);
-
-    private static readonly SolidColorBrush WindowNormalBorder = CreateFrozenBrush(0xFF, 0x4B, 0x55, 0x63);
-    private static readonly SolidColorBrush WindowHoverBorder = CreateFrozenBrush(0xFF, 0x60, 0xA5, 0xFA);
-    private static readonly SolidColorBrush WindowSelectedBorder = CreateFrozenBrush(0xFF, 0x25, 0x63, 0xEB);
-    private static readonly SolidColorBrush WindowDisabledBorder = CreateFrozenBrush(0xBB, 0x64, 0x74, 0x8B);
-
-    private static readonly SolidColorBrush WindowTitleBrush = CreateFrozenBrush(0xFF, 0xF3, 0xF4, 0xF6);
-    private static readonly SolidColorBrush WindowSubBrush = CreateFrozenBrush(0xCC, 0x9C, 0xA3, 0xAF);
 
     public static readonly DependencyProperty MonitorsProperty = DependencyProperty.Register(
         nameof(Monitors),
@@ -109,8 +92,28 @@ public partial class MonitorMinimapControl : UserControl
     {
         InitializeComponent();
         MinimapCanvas.SizeChanged += (_, _) => RenderMinimap();
-        Loaded += (_, _) => RenderMinimap();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
     }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        ApplicationThemeManager.Changed += OnApplicationThemeChanged;
+        RenderMinimap();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        ApplicationThemeManager.Changed -= OnApplicationThemeChanged;
+    }
+
+    private void OnApplicationThemeChanged(ApplicationTheme currentApplicationTheme, Color systemAccent)
+    {
+        Dispatcher.BeginInvoke(RenderMinimap);
+    }
+
+    private Brush ResolveBrush(string resourceKey) =>
+        TryFindResource(resourceKey) as Brush ?? Brushes.Transparent;
 
     private static void OnVisualDataChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -162,13 +165,14 @@ public partial class MonitorMinimapControl : UserControl
             Width = mon.Width,
             Height = mon.Height,
             CornerRadius = new CornerRadius(6),
-            Background = MonitorBodyBrush,
-            BorderBrush = mon.IsPrimary ? MonitorPrimaryBorderBrush : MonitorBorderBrush,
+            Background = ResolveBrush("MinimapMonitorBodyBrush"),
+            BorderBrush = ResolveBrush(mon.IsPrimary ? "MinimapMonitorPrimaryBorderBrush" : "MinimapMonitorBorderBrush"),
             BorderThickness = new Thickness(1),
             ClipToBounds = true
         };
 
         var inner = new Grid();
+        Brush taskbarBrush = ResolveBrush("MinimapTaskbarBrush");
 
         // Полоска панели задач по разнице Bounds и WorkArea.
         double bottomBar = (mon.Y + mon.Height) - (mon.WorkY + mon.WorkHeight);
@@ -182,7 +186,7 @@ public partial class MonitorMinimapControl : UserControl
             {
                 Height = Math.Max(3.0, bottomBar),
                 VerticalAlignment = VerticalAlignment.Bottom,
-                Background = TaskbarBrush
+                Background = taskbarBrush
             });
         }
         else if (topBar >= 1.5)
@@ -191,7 +195,7 @@ public partial class MonitorMinimapControl : UserControl
             {
                 Height = Math.Max(3.0, topBar),
                 VerticalAlignment = VerticalAlignment.Top,
-                Background = TaskbarBrush
+                Background = taskbarBrush
             });
         }
         else if (leftBar >= 1.5)
@@ -200,7 +204,7 @@ public partial class MonitorMinimapControl : UserControl
             {
                 Width = Math.Max(3.0, leftBar),
                 HorizontalAlignment = HorizontalAlignment.Left,
-                Background = TaskbarBrush
+                Background = taskbarBrush
             });
         }
         else if (rightBar >= 1.5)
@@ -209,7 +213,7 @@ public partial class MonitorMinimapControl : UserControl
             {
                 Width = Math.Max(3.0, rightBar),
                 HorizontalAlignment = HorizontalAlignment.Right,
-                Background = TaskbarBrush
+                Background = taskbarBrush
             });
         }
 
@@ -232,7 +236,7 @@ public partial class MonitorMinimapControl : UserControl
                 Width = Math.Max(1.0, mon.Width - 4),
                 Height = mon.LabelHeight,
                 FontSize = IsInteractive ? 10 : 8.5,
-                Foreground = MonitorLabelBrush,
+                Foreground = ResolveBrush("MinimapMonitorLabelBrush"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Bottom,
                 IsHitTestVisible = false
@@ -256,15 +260,26 @@ public partial class MonitorMinimapControl : UserControl
             Opacity = win.IsEnabled ? 1.0 : 0.38
         };
 
+        Brush normalBg = ResolveBrush("MinimapWindowNormalBackgroundBrush");
+        Brush hoverBg = ResolveBrush("MinimapWindowHoverBackgroundBrush");
+        Brush selectedBg = ResolveBrush("MinimapWindowSelectedBackgroundBrush");
+        Brush disabledBg = ResolveBrush("MinimapWindowDisabledBackgroundBrush");
+        Brush normalBorder = ResolveBrush("MinimapWindowNormalBorderBrush");
+        Brush hoverBorder = ResolveBrush("MinimapWindowHoverBorderBrush");
+        Brush selectedBorder = ResolveBrush("MinimapWindowSelectedBorderBrush");
+        Brush disabledBorder = ResolveBrush("MinimapWindowDisabledBorderBrush");
+        Brush titleBrush = ResolveBrush("MinimapWindowTitleBrush");
+        Brush subBrush = ResolveBrush("MinimapWindowSubtitleBrush");
+
         var card = new Border
         {
             CornerRadius = new CornerRadius(4),
             Background = !win.IsEnabled
-                ? WindowDisabledBg
-                : (isSelected ? WindowSelectedBg : WindowNormalBg),
+                ? disabledBg
+                : (isSelected ? selectedBg : normalBg),
             BorderBrush = isSelected
-                ? WindowSelectedBorder
-                : (win.IsEnabled ? WindowNormalBorder : Brushes.Transparent),
+                ? selectedBorder
+                : (win.IsEnabled ? normalBorder : Brushes.Transparent),
             BorderThickness = new Thickness(isSelected ? 2.0 : (win.IsEnabled ? 1.0 : 0.0)),
             Padding = win.Width >= 34 && win.Height >= 20 ? new Thickness(4, 2, 4, 2) : new Thickness(2),
             ClipToBounds = true
@@ -299,7 +314,7 @@ public partial class MonitorMinimapControl : UserControl
                         Text = win.ProcessName[..1].ToUpperInvariant(),
                         FontSize = IsInteractive ? 10 : 8.5,
                         FontWeight = FontWeights.SemiBold,
-                        Foreground = WindowTitleBrush,
+                        Foreground = titleBrush,
                         HorizontalAlignment = HorizontalAlignment.Center,
                         VerticalAlignment = VerticalAlignment.Center
                     });
@@ -332,7 +347,7 @@ public partial class MonitorMinimapControl : UserControl
                     Text = win.ProcessName,
                     FontSize = IsInteractive ? 10 : 8.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = WindowTitleBrush,
+                    Foreground = titleBrush,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
 
@@ -342,7 +357,7 @@ public partial class MonitorMinimapControl : UserControl
                     {
                         Text = win.DisplaySubtitle,
                         FontSize = IsInteractive ? 8.5 : 7.5,
-                        Foreground = WindowSubBrush,
+                        Foreground = subBrush,
                         TextTrimming = TextTrimming.CharacterEllipsis
                     });
                 }
@@ -362,7 +377,7 @@ public partial class MonitorMinimapControl : UserControl
             {
                 RadiusX = 4,
                 RadiusY = 4,
-                Stroke = isSelected ? WindowSelectedBorder : WindowDisabledBorder,
+                Stroke = isSelected ? selectedBorder : disabledBorder,
                 StrokeThickness = isSelected ? 2.0 : 1.0,
                 StrokeDashArray = [4, 2],
                 IsHitTestVisible = false
@@ -380,10 +395,10 @@ public partial class MonitorMinimapControl : UserControl
             {
                 if (SelectedWindowId != win.WindowId)
                 {
-                    card.Background = win.IsEnabled ? WindowHoverBg : WindowDisabledBg;
+                    card.Background = win.IsEnabled ? hoverBg : disabledBg;
                     if (win.IsEnabled)
                     {
-                        card.BorderBrush = WindowHoverBorder;
+                        card.BorderBrush = hoverBorder;
                     }
                 }
             };
@@ -392,11 +407,11 @@ public partial class MonitorMinimapControl : UserControl
             {
                 bool nowSelected = SelectedWindowId.HasValue && SelectedWindowId.Value == win.WindowId;
                 card.Background = !win.IsEnabled
-                    ? WindowDisabledBg
-                    : (nowSelected ? WindowSelectedBg : WindowNormalBg);
+                    ? disabledBg
+                    : (nowSelected ? selectedBg : normalBg);
                 if (win.IsEnabled)
                 {
-                    card.BorderBrush = nowSelected ? WindowSelectedBorder : WindowNormalBorder;
+                    card.BorderBrush = nowSelected ? selectedBorder : normalBorder;
                 }
             };
 
@@ -411,12 +426,5 @@ public partial class MonitorMinimapControl : UserControl
         Canvas.SetTop(container, win.Y);
         Panel.SetZIndex(container, isSelected ? 1000 : win.ZIndex);
         MinimapCanvas.Children.Add(container);
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

@@ -7,6 +7,9 @@ namespace DeskCast.Core.Services.Interfaces;
 /// </summary>
 public interface ISmartSnapService : IDisposable
 {
+    event Action<nint>? SnapApplied;
+
     void Initialize();
     void ReloadSettings(AppSettings settings);
+    Task ShowGridPreviewAsync(TimeSpan duration, CancellationToken ct = default);
 }

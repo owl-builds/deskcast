@@ -8,6 +8,7 @@ internal static class NativeConstants
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
 
+    public const uint GW_HWNDNEXT = 2;
     public const uint GW_HWNDPREV = 3;
     public const uint GW_OWNER = 4;
 
@@ -71,6 +72,12 @@ internal static class NativeConstants
     public const nint HWND_TOPMOST = -1;
     public const nint HWND_NOTOPMOST = -2;
 
+    public const uint ASFW_ANY = 0xFFFFFFFF;
+
+    public const uint GUI_INMENUMODE = 0x00000004;
+    public const uint GUI_SYSTEMMENUMODE = 0x00000008;
+    public const uint GUI_POPUPMENUMODE = 0x00000010;
+
     public const uint GA_ROOT = 2;
     public const int VK_LBUTTON = 0x01;
     public const int VK_SHIFT = 0x10;
@@ -83,6 +90,10 @@ internal static class NativeConstants
     public const int OBJID_WINDOW = 0;
     public const int CHILDID_SELF = 0;
     public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    public const uint EVENT_SYSTEM_MENUSTART = 0x0004;
+    public const uint EVENT_SYSTEM_MENUEND = 0x0005;
+    public const uint EVENT_SYSTEM_MENUPOPUPSTART = 0x0006;
+    public const uint EVENT_SYSTEM_MENUPOPUPEND = 0x0007;
     public const uint EVENT_SYSTEM_MOVESIZESTART = 0x000A;
     public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
     public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
@@ -138,4 +149,10 @@ internal static class NativeConstants
     public const int NIN_BALLOONHIDE = 0x0403;
     public const int NIN_BALLOONTIMEOUT = 0x0404;
     public const int NIN_BALLOONUSERCLICK = 0x0405;
+
+    // --- GDI BitBlt 1x1 для замера яркости заголовка ---
+
+    public const uint SRCCOPY = 0x00CC0020;
+    public const uint DIB_RGB_COLORS = 0;
+    public const uint BI_RGB = 0;
 }

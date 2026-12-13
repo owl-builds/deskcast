@@ -353,7 +353,12 @@ public static class SnapZoneCalculator
 
     public static SnapGridTile? HitTestShiftGrid(int cursorX, int cursorY, MonitorInfo monitor, SnapGridOptions? options = null)
     {
-        foreach (SnapGridTile tile in GetShiftGridTiles(monitor, options))
+        return HitTestShiftGrid(cursorX, cursorY, GetShiftGridTiles(monitor, options));
+    }
+
+    public static SnapGridTile? HitTestShiftGrid(int cursorX, int cursorY, IReadOnlyList<SnapGridTile> tiles)
+    {
+        foreach (SnapGridTile tile in tiles)
         {
             if (ContainsPoint(tile.TileBounds, cursorX, cursorY))
             {

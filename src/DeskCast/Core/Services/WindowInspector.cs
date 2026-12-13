@@ -11,8 +11,10 @@ namespace DeskCast.Core.Services;
 internal static class WindowInspector
 {
     private static readonly Lazy<bool> CurrentElevated = new(CheckCurrentProcessElevated);
+    private static readonly bool IsWindows11Os = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000);
 
     public static bool IsCurrentProcessElevated => CurrentElevated.Value;
+    public static bool IsWindows11 => IsWindows11Os;
 
     public static bool TryGetBounds(nint hwnd, out WindowRect rawBounds, out WindowRect visibleBounds)
     {
@@ -71,7 +73,8 @@ internal static class WindowInspector
             rawBounds,
             dwmBounds,
             clientScreenBounds,
-            hasStandardCaptionFrame);
+            hasStandardCaptionFrame,
+            isWindows11: IsWindows11Os);
         return true;
     }
 
@@ -140,31 +143,39 @@ internal static class WindowInspector
                cloaked != 0;
     }
 
-    public static (uint ProcessId, string ProcessName, bool IsElevated) GetProcessInfo(nint hwnd)
+    /// <summary>
+    /// Получает путь исполняемого файла, имя процесса и признак запуска от имени администратора по PID.
+    /// </summary>
+    public static bool TryInspectProcess(
+        uint pid,
+        out string processPath,
+        out string processName,
+        out bool isElevated)
     {
-        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        processPath = string.Empty;
+        processName = string.Empty;
+        isElevated = false;
+
         if (pid == 0)
         {
-            return (0, string.Empty, false);
+            return false;
         }
 
         using SafeKernelHandle hProcess = NativeMethods.OpenProcess(NativeConstants.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
         if (hProcess.IsInvalid)
         {
-            bool denied = Marshal.GetLastWin32Error() == NativeConstants.ERROR_ACCESS_DENIED;
-            return (pid, string.Empty, denied);
+            isElevated = Marshal.GetLastWin32Error() == NativeConstants.ERROR_ACCESS_DENIED;
+            return false;
         }
 
-        string processName = string.Empty;
         uint capacity = 1024;
         char[] buffer = new char[capacity];
         if (NativeMethods.QueryFullProcessImageNameW(hProcess, 0, buffer, ref capacity) && capacity > 0)
         {
-            string fullPath = new(buffer, 0, (int)capacity);
-            processName = Path.GetFileNameWithoutExtension(fullPath);
+            processPath = new string(buffer, 0, (int)capacity);
+            processName = Path.GetFileNameWithoutExtension(processPath);
         }
 
-        bool isElevated = false;
         if (NativeMethods.OpenProcessToken(hProcess, NativeConstants.TOKEN_QUERY, out SafeKernelHandle hToken))
         {
             using (hToken)
@@ -185,6 +196,18 @@ internal static class WindowInspector
             isElevated = true;
         }
 
+        return true;
+    }
+
+    public static (uint ProcessId, string ProcessName, bool IsElevated) GetProcessInfo(nint hwnd)
+    {
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0)
+        {
+            return (0, string.Empty, false);
+        }
+
+        TryInspectProcess(pid, out _, out string processName, out bool isElevated);
         return (pid, processName, isElevated);
     }
 

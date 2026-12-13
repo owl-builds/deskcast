@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DeskCast.Core.Models;
 using DeskCast.Core.Native;
 
@@ -9,6 +10,8 @@ namespace DeskCast.Core.Services;
 /// </summary>
 public static class TitleButtonPositioner
 {
+    public const int MaxHitTestProbes = 20;
+    public const int MaxHitTestScanMs = 25;
     /// <summary>
     /// Упаковывает экранные координаты (включая отрицательные на вторичных мониторах) в LPARAM для WM_NCHITTEST
     /// без знакового расширения на x64.
@@ -140,7 +143,7 @@ public static class TitleButtonPositioner
         int btnH = Math.Max(18, (int)Math.Round(buttonHeightDip * scale));
         int requiredWidth = btnW + (int)Math.Round(12 * scale);
         int marginRight = Math.Max(4, (int)Math.Round(6 * scale));
-        int step = Math.Max(4, (int)Math.Round(8 * scale));
+        int step = Math.Max(12, (int)Math.Round(14 * scale));
 
         int minSafeScanY = visibleBounds.Top + (int)Math.Round((isMaximized ? 14 : 16) * scale);
         int scanStartRight;
@@ -164,14 +167,32 @@ public static class TitleButtonPositioner
         }
 
         int scanMinLeft = visibleBounds.Left + (int)Math.Round(60 * scale);
-        if (scanStartRight - scanMinLeft >= requiredWidth)
+        int scanRange = scanStartRight - scanMinLeft;
+        if (scanRange >= requiredWidth)
         {
             int? runRight = null;
             int runLeft = 0;
+            int probeCount = 0;
+            bool aborted = false;
+            var sw = Stopwatch.StartNew();
 
-            for (int x = scanStartRight; x >= scanMinLeft; x -= step)
+            for (int x = scanStartRight; x >= scanMinLeft && probeCount < MaxHitTestProbes; x -= step)
             {
+                if (probeCount > 0 && sw.ElapsedMilliseconds >= MaxHitTestScanMs)
+                {
+                    aborted = true;
+                    break;
+                }
+
+                probeCount++;
                 int hit = hitTestProvider(x, titleCenterY);
+                if (hit == int.MinValue)
+                {
+                    // Окно не отвечает или истёк таймаут WM_NCHITTEST — немедленно уходим в fallback.
+                    aborted = true;
+                    break;
+                }
+
                 if (hit == NativeConstants.HTCAPTION)
                 {
                     if (runRight is null)
@@ -204,7 +225,7 @@ public static class TitleButtonPositioner
                 }
             }
 
-            if (runRight is not null && runRight.Value - runLeft >= requiredWidth)
+            if (!aborted && runRight is not null && runRight.Value - runLeft >= requiredWidth)
             {
                 WindowRect? placement = BuildPlacement(runRight.Value, marginRight, btnW, btnH, titleCenterY, scanMinLeft, visibleBounds);
                 if (placement is not null)

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -46,12 +45,12 @@ public partial class QuickSwitcherWindow : Window
         {
             Show();
             nint hwnd = new WindowInteropHelper(this).EnsureHandle();
-            PositionOnCursorMonitor(hwnd);
-            ForceForegroundActivation(hwnd);
+            NativeWindowOverlayHelper.PositionOnCursorMonitor(hwnd, Width, Height);
+            NativeWindowOverlayHelper.SafeBringToFront(hwnd);
 
             Activate();
-            PresetsListBox.Focus();
-            Keyboard.Focus(PresetsListBox);
+            SearchBox.Focus();
+            Keyboard.Focus(SearchBox);
             if (_viewModel.SelectedItem is not null)
             {
                 PresetsListBox.ScrollIntoView(_viewModel.SelectedItem);
@@ -79,88 +78,6 @@ public partial class QuickSwitcherWindow : Window
         }
 
         base.OnClosing(e);
-    }
-
-    private void PositionOnCursorMonitor(nint hwnd)
-    {
-        if (hwnd == nint.Zero || !NativeMethods.GetCursorPos(out POINT cursor))
-        {
-            return;
-        }
-
-        nint hMonitor = NativeMethods.MonitorFromPoint(cursor, NativeConstants.MONITOR_DEFAULTTONEAREST);
-        if (hMonitor == nint.Zero)
-        {
-            return;
-        }
-
-        var mi = new MONITORINFOEXW
-        {
-            cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>(),
-            szDevice = string.Empty
-        };
-
-        if (!NativeMethods.GetMonitorInfoW(hMonitor, ref mi))
-        {
-            return;
-        }
-
-        uint dpiX = 96;
-        if (NativeMethods.GetDpiForMonitor(hMonitor, NativeConstants.MDT_EFFECTIVE_DPI, out uint x, out _) == 0 && x > 0)
-        {
-            dpiX = x;
-        }
-
-        double scale = dpiX / 96.0;
-        RECT work = mi.rcWork.Width > 0 && mi.rcWork.Height > 0 ? mi.rcWork : mi.rcMonitor;
-
-        int maxW = Math.Max(320, work.Width - 32);
-        int maxH = Math.Max(220, work.Height - 32);
-        int physW = Math.Min((int)Math.Round(Width * scale), maxW);
-        int physH = Math.Min((int)Math.Round(Height * scale), maxH);
-
-        int xPos = work.Left + (work.Width - physW) / 2;
-        int yPos = work.Top + (work.Height - physH) / 2;
-
-        NativeMethods.SetWindowPos(
-            hwnd,
-            NativeConstants.HWND_TOPMOST,
-            xPos,
-            yPos,
-            physW,
-            physH,
-            NativeConstants.SWP_SHOWWINDOW);
-    }
-
-    private static void ForceForegroundActivation(nint hwnd)
-    {
-        if (hwnd == nint.Zero)
-        {
-            return;
-        }
-
-        nint fgHwnd = NativeMethods.GetForegroundWindow();
-        uint fgThread = fgHwnd != nint.Zero ? NativeMethods.GetWindowThreadProcessId(fgHwnd, out _) : 0;
-        uint currentThread = NativeMethods.GetCurrentThreadId();
-        bool attached = false;
-
-        try
-        {
-            if (fgThread != 0 && fgThread != currentThread)
-            {
-                attached = NativeMethods.AttachThreadInput(fgThread, currentThread, true);
-            }
-
-            NativeMethods.BringWindowToTop(hwnd);
-            NativeMethods.SetForegroundWindow(hwnd);
-        }
-        finally
-        {
-            if (attached)
-            {
-                NativeMethods.AttachThreadInput(fgThread, currentThread, false);
-            }
-        }
     }
 
     private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -193,20 +110,23 @@ public partial class QuickSwitcherWindow : Window
                 return;
         }
 
-        int? digit = e.Key switch
+        if (string.IsNullOrEmpty(_viewModel.SearchQuery) && Keyboard.Modifiers == ModifierKeys.None)
         {
-            >= Key.D1 and <= Key.D9 => e.Key - Key.D0,
-            >= Key.NumPad1 and <= Key.NumPad9 => e.Key - Key.NumPad0,
-            _ => null
-        };
-
-        if (digit.HasValue)
-        {
-            Preset? preset = _viewModel.GetPresetByNumber(digit.Value);
-            if (preset is not null)
+            int? digit = e.Key switch
             {
-                e.Handled = true;
-                await ApplyAndHideAsync(preset);
+                >= Key.D1 and <= Key.D9 => e.Key - Key.D0,
+                >= Key.NumPad1 and <= Key.NumPad9 => e.Key - Key.NumPad0,
+                _ => null
+            };
+
+            if (digit.HasValue)
+            {
+                Preset? preset = _viewModel.GetPresetByNumber(digit.Value);
+                if (preset is not null)
+                {
+                    e.Handled = true;
+                    await ApplyAndHideAsync(preset);
+                }
             }
         }
     }

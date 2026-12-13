@@ -26,6 +26,8 @@ public sealed class QuickSwitcherPresetItem
 /// </summary>
 public sealed partial class QuickSwitcherViewModel : ObservableObject
 {
+    private readonly List<Preset> _allPresets = [];
+
     public IIconService IconService { get; }
 
     public ObservableCollection<QuickSwitcherPresetItem> Items { get; } = [];
@@ -36,25 +38,91 @@ public sealed partial class QuickSwitcherViewModel : ObservableObject
     [ObservableProperty]
     private IReadOnlyList<MonitorInfo> _monitors = [];
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearchActive))]
+    private string _searchQuery = string.Empty;
+
+    public bool IsSearchActive => !string.IsNullOrWhiteSpace(SearchQuery);
+
+    public string EmptyStateText => _allPresets.Count == 0
+        ? "Нет сохранённых пресетов"
+        : "Ничего не найдено";
+
     public QuickSwitcherViewModel(IIconService iconService)
     {
         IconService = iconService;
     }
 
+    partial void OnSearchQueryChanged(string value)
+    {
+        ApplyFilter(SelectedItem?.Preset.Id);
+    }
+
     public void Refresh(IEnumerable<Preset> presets, IReadOnlyList<MonitorInfo> monitors, Guid? preferredPresetId = null)
     {
         Monitors = monitors;
+        _allPresets.Clear();
+        _allPresets.AddRange(presets);
+
+        if (!string.IsNullOrEmpty(SearchQuery))
+        {
+            SearchQuery = string.Empty;
+        }
+        else
+        {
+            ApplyFilter(preferredPresetId);
+        }
+
+        if (preferredPresetId.HasValue)
+        {
+            SelectedItem = Items.FirstOrDefault(i => i.Preset.Id == preferredPresetId.Value) ?? Items.FirstOrDefault();
+        }
+        else
+        {
+            SelectedItem = Items.FirstOrDefault();
+        }
+
+        OnPropertyChanged(nameof(EmptyStateText));
+    }
+
+    private void ApplyFilter(Guid? preferredPresetId)
+    {
+        string query = SearchQuery.Trim();
         Items.Clear();
 
         int index = 1;
-        foreach (Preset preset in presets)
+        foreach (Preset preset in _allPresets)
         {
+            if (!MatchesQuery(preset, query))
+            {
+                continue;
+            }
+
             Items.Add(new QuickSwitcherPresetItem(index++, preset));
         }
 
         SelectedItem = preferredPresetId.HasValue
             ? Items.FirstOrDefault(i => i.Preset.Id == preferredPresetId.Value) ?? Items.FirstOrDefault()
             : Items.FirstOrDefault();
+
+        OnPropertyChanged(nameof(EmptyStateText));
+    }
+
+    private static bool MatchesQuery(Preset preset, string query)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            return true;
+        }
+
+        if (preset.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return preset.Windows.Any(w =>
+            !string.IsNullOrWhiteSpace(w.ProcessName) &&
+            w.ProcessName.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 
     public void MoveSelection(int delta)

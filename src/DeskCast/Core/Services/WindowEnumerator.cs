@@ -11,18 +11,6 @@ namespace DeskCast.Core.Services;
 /// </summary>
 public sealed class WindowEnumerator : IWindowEnumerator
 {
-    private static readonly HashSet<string> ExcludedClassNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Progman",
-        "WorkerW",
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "Windows.UI.Core.CoreWindow",
-        "MultitaskingViewFrame",
-        "ForegroundStaging",
-        "ApplicationManager_DesktopShellWindow"
-    };
-
     private readonly IMonitorService _monitorService;
     private readonly IAppLogger _logger;
     private readonly int _currentProcessId = Environment.ProcessId;
@@ -33,13 +21,18 @@ public sealed class WindowEnumerator : IWindowEnumerator
         _logger = logger;
     }
 
-    public IReadOnlyList<OpenWindowInfo> GetOpenWindows(bool includeMinimized = false)
+    public IReadOnlyList<OpenWindowInfo> GetOpenWindows(bool includeMinimized = false) =>
+        GetOpenWindows(includeMinimized, resolveExplorerPaths: true);
+
+    public IReadOnlyList<OpenWindowInfo> GetOpenWindows(bool includeMinimized, bool resolveExplorerPaths)
     {
         var monitors = _monitorService.GetMonitors();
         var collected = new List<OpenWindowInfo>();
         var orderByKey = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var explorerPaths = new Lazy<IReadOnlyDictionary<nint, IReadOnlyList<ExplorerTabEntry>>>(
-            () => ShellExplorerResolver.GetExplorerPaths(_logger));
+        Lazy<IReadOnlyDictionary<nint, IReadOnlyList<ExplorerTabEntry>>>? explorerPaths = resolveExplorerPaths
+            ? new Lazy<IReadOnlyDictionary<nint, IReadOnlyList<ExplorerTabEntry>>>(
+                () => ShellExplorerResolver.GetExplorerPaths(_logger))
+            : null;
 
         NativeMethods.EnumWindows((hwnd, _) =>
         {
@@ -88,6 +81,7 @@ public sealed class WindowEnumerator : IWindowEnumerator
             MonitorOrientation = w.MonitorOrientation,
             MonitorWidth = w.MonitorWidth,
             MonitorHeight = w.MonitorHeight,
+            MonitorWorkArea = w.MonitorWorkArea?.Clone(),
             VisibleBounds = w.VisibleBounds.Clone()
         }).ToList();
 
@@ -107,7 +101,7 @@ public sealed class WindowEnumerator : IWindowEnumerator
         bool includeMinimized,
         IReadOnlyList<MonitorInfo> monitors,
         Dictionary<string, int> orderByKey,
-        Lazy<IReadOnlyDictionary<nint, IReadOnlyList<ExplorerTabEntry>>> explorerPaths,
+        Lazy<IReadOnlyDictionary<nint, IReadOnlyList<ExplorerTabEntry>>>? explorerPaths,
         int zOrder,
         out OpenWindowInfo? windowInfo)
     {
@@ -145,14 +139,13 @@ public sealed class WindowEnumerator : IWindowEnumerator
             return false;
         }
 
-        if (NativeMethods.DwmGetWindowAttribute(hwnd, NativeConstants.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 &&
-            cloaked != 0)
+        if (WindowInspector.IsCloaked(hwnd))
         {
             return false;
         }
 
-        string className = GetClassName(hwnd);
-        if (string.IsNullOrEmpty(className) || ExcludedClassNames.Contains(className))
+        string className = WindowInspector.GetClassName(hwnd);
+        if (SystemWindowFilter.IsExcludedClass(className))
         {
             return false;
         }
@@ -188,7 +181,7 @@ public sealed class WindowEnumerator : IWindowEnumerator
             }
         }
 
-        var (processPath, isElevated) = InspectProcess(targetPid);
+        WindowInspector.TryInspectProcess(targetPid, out string processPath, out string inspectedProcessName, out bool isElevated);
         if (string.IsNullOrWhiteSpace(processPath) && string.IsNullOrWhiteSpace(appUserModelId))
         {
             return false;
@@ -205,15 +198,18 @@ public sealed class WindowEnumerator : IWindowEnumerator
         }
 
         MonitorInfo? monitor = FindMonitorForHwnd(hwnd, monitors);
-        string processName = !string.IsNullOrWhiteSpace(processPath)
-            ? Path.GetFileNameWithoutExtension(processPath)
-            : title;
+        string processName = !string.IsNullOrWhiteSpace(inspectedProcessName)
+            ? inspectedProcessName
+            : (!string.IsNullOrWhiteSpace(processPath)
+                ? Path.GetFileNameWithoutExtension(processPath)
+                : title);
 
         string orderKey = !string.IsNullOrWhiteSpace(appUserModelId) ? appUserModelId : processPath;
         int matchOrder = orderByKey.TryGetValue(orderKey, out int currentOrder) ? currentOrder : 0;
         orderByKey[orderKey] = matchOrder + 1;
 
-        string? explorerPath = string.Equals(className, "CabinetWClass", StringComparison.OrdinalIgnoreCase)
+        string? explorerPath = explorerPaths is not null &&
+                               string.Equals(className, "CabinetWClass", StringComparison.OrdinalIgnoreCase)
             ? ShellExplorerResolver.ResolvePathForWindow(explorerPaths.Value, hwnd, title)
             : null;
 
@@ -249,6 +245,9 @@ public sealed class WindowEnumerator : IWindowEnumerator
             MonitorOrientation = monitor?.Orientation ?? MonitorOrientation.Landscape,
             MonitorWidth = monitor?.Bounds.Width ?? 0,
             MonitorHeight = monitor?.Bounds.Height ?? 0,
+            MonitorWorkArea = monitor is null
+                ? null
+                : (monitor.WorkArea.IsEmpty ? monitor.Bounds.Clone() : monitor.WorkArea.Clone()),
             MatchOrder = matchOrder,
             ZOrder = zOrder,
             IsPrivateWindow = isPrivateWindow
@@ -262,7 +261,7 @@ public sealed class WindowEnumerator : IWindowEnumerator
         nint found = nint.Zero;
         NativeMethods.EnumChildWindows(parentHwnd, (childHwnd, _) =>
         {
-            string childClass = GetClassName(childHwnd);
+            string childClass = WindowInspector.GetClassName(childHwnd);
             if (string.Equals(childClass, "Windows.UI.Core.CoreWindow", StringComparison.Ordinal))
             {
                 found = childHwnd;
@@ -299,47 +298,6 @@ public sealed class WindowEnumerator : IWindowEnumerator
         return new string(buffer, 0, (int)length - 1).TrimEnd('\0');
     }
 
-    private static (string ProcessPath, bool IsElevated) InspectProcess(uint pid)
-    {
-        using SafeKernelHandle hProcess = NativeMethods.OpenProcess(NativeConstants.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (hProcess.IsInvalid)
-        {
-            int err = Marshal.GetLastWin32Error();
-            return (string.Empty, err == NativeConstants.ERROR_ACCESS_DENIED);
-        }
-
-        string path = string.Empty;
-        uint capacity = 1024;
-        char[] buffer = new char[capacity];
-        if (NativeMethods.QueryFullProcessImageNameW(hProcess, 0, buffer, ref capacity) && capacity > 0)
-        {
-            path = new string(buffer, 0, (int)capacity);
-        }
-
-        bool isElevated = false;
-        if (NativeMethods.OpenProcessToken(hProcess, NativeConstants.TOKEN_QUERY, out SafeKernelHandle hToken))
-        {
-            using (hToken)
-            {
-                if (NativeMethods.GetTokenInformation(
-                        hToken,
-                        NativeConstants.TokenElevation,
-                        out TOKEN_ELEVATION elevation,
-                        (uint)Marshal.SizeOf<TOKEN_ELEVATION>(),
-                        out _))
-                {
-                    isElevated = elevation.TokenIsElevated != 0;
-                }
-            }
-        }
-        else if (Marshal.GetLastWin32Error() == NativeConstants.ERROR_ACCESS_DENIED)
-        {
-            isElevated = true;
-        }
-
-        return (path, isElevated);
-    }
-
     private static MonitorInfo? FindMonitorForHwnd(nint hwnd, IReadOnlyList<MonitorInfo> monitors)
     {
         nint hMonitor = NativeMethods.MonitorFromWindow(hwnd, NativeConstants.MONITOR_DEFAULTTONEAREST);
@@ -371,13 +329,6 @@ public sealed class WindowEnumerator : IWindowEnumerator
     {
         char[] buffer = new char[expectedLength + 2];
         int copied = NativeMethods.GetWindowTextW(hwnd, buffer, buffer.Length);
-        return copied > 0 ? new string(buffer, 0, copied) : string.Empty;
-    }
-
-    private static string GetClassName(nint hwnd)
-    {
-        char[] buffer = new char[256];
-        int copied = NativeMethods.GetClassNameW(hwnd, buffer, buffer.Length);
         return copied > 0 ? new string(buffer, 0, copied) : string.Empty;
     }
 }

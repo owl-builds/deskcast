@@ -86,6 +86,9 @@ internal static class NativeMethods
     [DllImport(Shcore)]
     public static extern int GetDpiForMonitor(nint hMonitor, int dpiType, out uint dpiX, out uint dpiY);
 
+    [DllImport(User32)]
+    public static extern uint GetDpiForWindow(nint hwnd);
+
     // --- Окна ---
 
     [DllImport(User32)]
@@ -133,6 +136,9 @@ internal static class NativeMethods
 
     [DllImport(User32)]
     public static extern nint GetWindow(nint hwnd, uint uCmd);
+
+    [DllImport(User32)]
+    public static extern nint GetTopWindow(nint hwnd);
 
     [DllImport(User32)]
     public static extern nint GetAncestor(nint hwnd, uint gaFlags);
@@ -183,9 +189,31 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetWindowPos(nint hwnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
+    [DllImport(User32, SetLastError = true)]
+    public static extern nint BeginDeferWindowPos(int nNumWindows);
+
+    [DllImport(User32, SetLastError = true)]
+    public static extern nint DeferWindowPos(
+        nint hWinPosInfo,
+        nint hWnd,
+        nint hWndInsertAfter,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        uint uFlags);
+
+    [DllImport(User32, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EndDeferWindowPos(nint hWinPosInfo);
+
     [DllImport(User32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ShowWindow(nint hwnd, int nCmdShow);
+
+    [DllImport(User32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AllowSetForegroundWindow(uint dwProcessId);
 
     [DllImport(User32)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -200,7 +228,7 @@ internal static class NativeMethods
 
     [DllImport(User32)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
 
     [DllImport(User32, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -302,6 +330,44 @@ internal static class NativeMethods
         uint nIcons);
 
     // --- GDI ---
+
+    [DllImport(User32)]
+    public static extern nint GetDC(nint hwnd);
+
+    [DllImport(User32)]
+    public static extern int ReleaseDC(nint hwnd, nint hdc);
+
+    [DllImport(Gdi32, SetLastError = true)]
+    public static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport(Gdi32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DeleteDC(nint hdc);
+
+    [DllImport(Gdi32, SetLastError = true)]
+    public static extern nint CreateDIBSection(
+        nint hdc,
+        ref BITMAPINFO pbmi,
+        uint usage,
+        out nint ppvBits,
+        nint hSection,
+        uint offset);
+
+    [DllImport(Gdi32)]
+    public static extern nint SelectObject(nint hdc, nint h);
+
+    [DllImport(Gdi32, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool BitBlt(
+        nint hdc,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        nint hdcSrc,
+        int x1,
+        int y1,
+        uint rop);
 
     [DllImport(Gdi32)]
     [return: MarshalAs(UnmanagedType.Bool)]

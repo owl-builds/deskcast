@@ -257,6 +257,27 @@ public sealed class StorageSerializationTests : IDisposable
         Assert.Null(loadedSettings.LastNotifiedUpdateVersion);
         Assert.Null(loadedSettings.SkippedUpdateVersion);
         Assert.Null(loadedSettings.UpdateCheckETag);
+        Assert.Equal(AppThemeMode.System, loadedSettings.ThemeMode);
+        Assert.True(loadedSettings.UseSystemAccentColor);
+    }
+
+    [Fact]
+    public void SaveAndLoadSettings_ThemeModeAndSystemAccent_RoundTripsCorrectly()
+    {
+        var logger = new AppLogger(_tempDir);
+        var storage = new StorageService(logger, _tempDir);
+
+        var settings = new AppSettings
+        {
+            ThemeMode = AppThemeMode.Light,
+            UseSystemAccentColor = false
+        };
+
+        storage.SaveSettings(settings);
+        AppSettings loaded = storage.LoadSettings();
+
+        Assert.Equal(AppThemeMode.Light, loaded.ThemeMode);
+        Assert.False(loaded.UseSystemAccentColor);
     }
 
     [Fact]
@@ -277,6 +298,43 @@ public sealed class StorageSerializationTests : IDisposable
         AppSettings loaded = storage.LoadSettings();
         Assert.False(loaded.AutoCheckUpdatesEnabled);
         Assert.Equal(6, loaded.UpdateCheckIntervalHours);
+    }
+
+    [Fact]
+    public void LoadSettings_LegacyJsonWithoutWindowBounds_DefaultsMainWindowBoundsSafely()
+    {
+        var logger = new AppLogger(_tempDir);
+        var storage = new StorageService(logger, _tempDir);
+
+        string legacyJson = """{ "schemaVersion": 1 }""";
+        File.WriteAllText(Path.Combine(_tempDir, "settings.json"), legacyJson);
+
+        AppSettings loaded = storage.LoadSettings();
+        Assert.Null(loaded.MainWindowBounds);
+        Assert.False(loaded.MainWindowMaximized);
+    }
+
+    [Fact]
+    public void SaveAndLoadSettings_MainWindowBoundsAndMaximized_RoundTripsCorrectly()
+    {
+        var logger = new AppLogger(_tempDir);
+        var storage = new StorageService(logger, _tempDir);
+
+        var settings = new AppSettings
+        {
+            MainWindowBounds = new WindowRect(120, 80, 1280, 800),
+            MainWindowMaximized = true
+        };
+
+        storage.SaveSettings(settings);
+        AppSettings loaded = storage.LoadSettings();
+
+        Assert.NotNull(loaded.MainWindowBounds);
+        Assert.Equal(120, loaded.MainWindowBounds!.Left);
+        Assert.Equal(80, loaded.MainWindowBounds.Top);
+        Assert.Equal(1280, loaded.MainWindowBounds.Width);
+        Assert.Equal(800, loaded.MainWindowBounds.Height);
+        Assert.True(loaded.MainWindowMaximized);
     }
 
     public void Dispose()

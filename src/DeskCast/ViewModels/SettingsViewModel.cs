@@ -21,6 +21,11 @@ public sealed record SnapModifierOption(SnapGridModifierKey Key, string Label);
 public sealed record UpdateIntervalOption(int Hours, string Label);
 
 /// <summary>
+/// Вариант выбора режима темы оформления.
+/// </summary>
+public sealed record ThemeModeOption(AppThemeMode Mode, string Label);
+
+/// <summary>
 /// Элемент палитры выбора цвета сетки привязки окон.
 /// </summary>
 public sealed partial class SnapColorSwatchViewModel : ObservableObject
@@ -52,7 +57,7 @@ public sealed partial class SnapColorSwatchViewModel : ObservableObject
 /// <summary>
 /// ViewModel страницы настроек приложения.
 /// </summary>
-public sealed partial class SettingsViewModel : ObservableObject
+public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly IStorageService _storageService;
     private readonly IAutostartService _autostartService;
@@ -61,12 +66,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly ITitleButtonService _titleButtonService;
     private readonly IDisplayChangeMonitorService _displayChangeMonitorService;
     private readonly IUpdateService _updateService;
-    private readonly AppSettings _settings;
+    private readonly IThemeService? _themeService;
+    private readonly IAppLogger? _logger;
     private UpdateInfo? _manualFoundUpdate;
     private bool _isInitializing = true;
+    private bool _disposed;
 
     [ObservableProperty]
     private bool _startWithWindows;
+
+    [ObservableProperty]
+    private AppThemeMode _selectedThemeMode;
+
+    [ObservableProperty]
+    private bool _useSystemAccentColor;
 
     [ObservableProperty]
     private bool _startMinimizedToTray;
@@ -117,6 +130,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _autoRestoreOnDisplayChange;
 
     [ObservableProperty]
+    private bool _verboseLoggingEnabled;
+
+    [ObservableProperty]
     private string _newExcludedProcessName = string.Empty;
 
     [ObservableProperty]
@@ -147,6 +163,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         new(24, "Раз в сутки")
     ];
 
+    public IReadOnlyList<ThemeModeOption> ThemeModeOptions { get; } =
+    [
+        new(AppThemeMode.System, "Как в Windows"),
+        new(AppThemeMode.Dark, "Тёмная"),
+        new(AppThemeMode.Light, "Светлая")
+    ];
+
     public event Action<UpdateInfo>? UpdateDialogRequested;
 
     public IReadOnlyList<SnapModifierOption> GridModifierOptions { get; } =
@@ -168,7 +191,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         ISmartSnapService smartSnapService,
         ITitleButtonService titleButtonService,
         IDisplayChangeMonitorService displayChangeMonitorService,
-        IUpdateService updateService)
+        IUpdateService updateService,
+        IThemeService? themeService = null,
+        IAppLogger? logger = null)
     {
         _storageService = storageService;
         _autostartService = autostartService;
@@ -177,34 +202,39 @@ public sealed partial class SettingsViewModel : ObservableObject
         _titleButtonService = titleButtonService;
         _displayChangeMonitorService = displayChangeMonitorService;
         _updateService = updateService;
-        _settings = _storageService.LoadSettings();
+        _themeService = themeService;
+        _logger = logger;
+        AppSettings initial = _storageService.LoadSettings();
 
+        _selectedThemeMode = initial.ThemeMode;
+        _useSystemAccentColor = initial.UseSystemAccentColor;
         _startWithWindows = _autostartService.IsEnabled();
-        _startMinimizedToTray = _settings.StartMinimizedToTray;
-        _launchTimeoutSeconds = Math.Clamp(_settings.LaunchTimeoutMs / 1000, 2, 60);
-        _quickSwitcherHotkey = _settings.QuickSwitcherEnabled
-            ? _settings.QuickSwitcherHotkey?.Clone()
+        _startMinimizedToTray = initial.StartMinimizedToTray;
+        _launchTimeoutSeconds = Math.Clamp(initial.LaunchTimeoutMs / 1000, 2, 60);
+        _quickSwitcherHotkey = initial.QuickSwitcherEnabled
+            ? initial.QuickSwitcherHotkey?.Clone()
             : null;
 
-        _smartSnapEnabled = _settings.SmartSnapEnabled;
-        _smartSnapEdgeEnabled = _settings.SmartSnapEdgeEnabled;
-        _smartSnapShiftGridEnabled = _settings.SmartSnapShiftGridEnabled;
-        _smartSnapGridModifier = _settings.SmartSnapGridModifier;
-        _smartSnapGridOpacityPercent = Math.Clamp((int)Math.Round(_settings.SmartSnapGridOpacity * 100), 15, 85);
-        _smartSnapShowFullScreen = _settings.SmartSnapShowFullScreen;
-        _smartSnapShowHalves = _settings.SmartSnapShowHalves;
-        _smartSnapShowQuarters = _settings.SmartSnapShowQuarters;
-        _smartSnapShowThirds = _settings.SmartSnapShowThirds;
+        _smartSnapEnabled = initial.SmartSnapEnabled;
+        _smartSnapEdgeEnabled = initial.SmartSnapEdgeEnabled;
+        _smartSnapShiftGridEnabled = initial.SmartSnapShiftGridEnabled;
+        _smartSnapGridModifier = initial.SmartSnapGridModifier;
+        _smartSnapGridOpacityPercent = Math.Clamp((int)Math.Round(initial.SmartSnapGridOpacity * 100), 15, 85);
+        _smartSnapShowFullScreen = initial.SmartSnapShowFullScreen;
+        _smartSnapShowHalves = initial.SmartSnapShowHalves;
+        _smartSnapShowQuarters = initial.SmartSnapShowQuarters;
+        _smartSnapShowThirds = initial.SmartSnapShowThirds;
 
-        InitializeColorSwatches(_settings.SmartSnapGridColorHex);
+        InitializeColorSwatches(initial.SmartSnapGridColorHex);
 
-        _titleButtonEnabled = _settings.TitleButtonEnabled;
-        _autoRestoreOnDisplayChange = _settings.AutoRestoreOnDisplayChange;
-        _autoCheckUpdatesEnabled = _settings.AutoCheckUpdatesEnabled;
-        _updateCheckIntervalHours = AppSettings.AllowedUpdateCheckIntervalsHours.Contains(_settings.UpdateCheckIntervalHours)
-            ? _settings.UpdateCheckIntervalHours
+        _titleButtonEnabled = initial.TitleButtonEnabled;
+        _autoRestoreOnDisplayChange = initial.AutoRestoreOnDisplayChange;
+        _verboseLoggingEnabled = initial.VerboseLoggingEnabled;
+        _autoCheckUpdatesEnabled = initial.AutoCheckUpdatesEnabled;
+        _updateCheckIntervalHours = AppSettings.AllowedUpdateCheckIntervalsHours.Contains(initial.UpdateCheckIntervalHours)
+            ? initial.UpdateCheckIntervalHours
             : 6;
-        RefreshExcludedProcesses(_settings.TitleButtonExcludedProcesses);
+        RefreshExcludedProcesses(initial.TitleButtonExcludedProcesses);
 
         _titleButtonService.ExcludedProcessesChanged += OnExcludedProcessesChangedFromService;
         _updateService.AvailableUpdateChanged += OnAvailableUpdateChanged;
@@ -212,27 +242,38 @@ public sealed partial class SettingsViewModel : ObservableObject
         _isInitializing = false;
     }
 
+    partial void OnSelectedThemeModeChanged(AppThemeMode value)
+    {
+        if (_isInitializing) return;
+        _storageService.UpdateSettings(s => s.ThemeMode = value);
+        _themeService?.Apply(value, UseSystemAccentColor);
+    }
+
+    partial void OnUseSystemAccentColorChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _storageService.UpdateSettings(s => s.UseSystemAccentColor = value);
+        _themeService?.Apply(SelectedThemeMode, value);
+    }
+
     partial void OnStartWithWindowsChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.StartWithWindows = value;
         _autostartService.SetEnabled(value);
-        _storageService.SaveSettings(_settings);
+        _storageService.UpdateSettings(s => s.StartWithWindows = value);
     }
 
     partial void OnStartMinimizedToTrayChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.StartMinimizedToTray = value;
-        _storageService.SaveSettings(_settings);
+        _storageService.UpdateSettings(s => s.StartMinimizedToTray = value);
     }
 
     partial void OnLaunchTimeoutSecondsChanged(int value)
     {
         if (_isInitializing) return;
         int clamped = Math.Clamp(value, 2, 60);
-        _settings.LaunchTimeoutMs = clamped * 1000;
-        _storageService.SaveSettings(_settings);
+        _storageService.UpdateSettings(s => s.LaunchTimeoutMs = clamped * 1000);
     }
 
     partial void OnQuickSwitcherHotkeyChanged(HotkeyBinding? value)
@@ -242,9 +283,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (value is null || !value.IsValid)
         {
             QuickSwitcherHotkeyError = null;
-            _settings.QuickSwitcherEnabled = false;
-            _settings.QuickSwitcherHotkey = null;
-            _storageService.SaveSettings(_settings);
+            _storageService.UpdateSettings(s =>
+            {
+                s.QuickSwitcherEnabled = false;
+                s.QuickSwitcherHotkey = null;
+            });
             _mainViewModel.RegisterQuickSwitcherHotkey(null, false, out _);
             return;
         }
@@ -262,82 +305,76 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
 
         QuickSwitcherHotkeyError = null;
-        _settings.QuickSwitcherEnabled = true;
-        _settings.QuickSwitcherHotkey = value.Clone();
-        _storageService.SaveSettings(_settings);
+        HotkeyBinding cloned = value.Clone();
+        _storageService.UpdateSettings(s =>
+        {
+            s.QuickSwitcherEnabled = true;
+            s.QuickSwitcherHotkey = cloned;
+        });
     }
 
     partial void OnSmartSnapEnabledChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapEnabled = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapEnabled = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapEdgeEnabledChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapEdgeEnabled = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapEdgeEnabled = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapShiftGridEnabledChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapShiftGridEnabled = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapShiftGridEnabled = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapGridModifierChanged(SnapGridModifierKey value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapGridModifier = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapGridModifier = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapGridOpacityPercentChanged(int value)
     {
         if (_isInitializing) return;
         int clamped = Math.Clamp(value, 15, 85);
-        _settings.SmartSnapGridOpacity = clamped / 100.0;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapGridOpacity = clamped / 100.0);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapShowFullScreenChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapShowFullScreen = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapShowFullScreen = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapShowHalvesChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapShowHalves = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapShowHalves = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapShowQuartersChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapShowQuarters = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapShowQuarters = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     partial void OnSmartSnapShowThirdsChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.SmartSnapShowThirds = value;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapShowThirds = value);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     [RelayCommand]
@@ -354,9 +391,8 @@ public sealed partial class SettingsViewModel : ObservableObject
             swatch.IsSelected = string.Equals(swatch.Hex, normalized, StringComparison.OrdinalIgnoreCase);
         }
 
-        _settings.SmartSnapGridColorHex = normalized;
-        _storageService.SaveSettings(_settings);
-        _smartSnapService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.SmartSnapGridColorHex = normalized);
+        _smartSnapService.ReloadSettings(updated);
     }
 
     private void InitializeColorSwatches(string? selectedHex)
@@ -401,34 +437,46 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnTitleButtonEnabledChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.TitleButtonEnabled = value;
-        _storageService.SaveSettings(_settings);
-        _titleButtonService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.TitleButtonEnabled = value);
+        _titleButtonService.ReloadSettings(updated);
     }
 
     partial void OnAutoRestoreOnDisplayChangeChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.AutoRestoreOnDisplayChange = value;
-        _storageService.SaveSettings(_settings);
-        _displayChangeMonitorService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.AutoRestoreOnDisplayChange = value);
+        _displayChangeMonitorService.ReloadSettings(updated);
+    }
+
+    partial void OnVerboseLoggingEnabledChanged(bool value)
+    {
+        if (_isInitializing) return;
+        _storageService.UpdateSettings(s => s.VerboseLoggingEnabled = value);
+        if (_logger is not null)
+        {
+            _logger.VerboseEnabled = value;
+        }
+    }
+
+    [RelayCommand]
+    private async Task PreviewSnapGridAsync()
+    {
+        await _smartSnapService.ShowGridPreviewAsync(TimeSpan.FromSeconds(2));
     }
 
     partial void OnAutoCheckUpdatesEnabledChanged(bool value)
     {
         if (_isInitializing) return;
-        _settings.AutoCheckUpdatesEnabled = value;
-        _storageService.SaveSettings(_settings);
-        _updateService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.AutoCheckUpdatesEnabled = value);
+        _updateService.ReloadSettings(updated);
     }
 
     partial void OnUpdateCheckIntervalHoursChanged(int value)
     {
         if (_isInitializing) return;
         int normalized = AppSettings.AllowedUpdateCheckIntervalsHours.Contains(value) ? value : 6;
-        _settings.UpdateCheckIntervalHours = normalized;
-        _storageService.SaveSettings(_settings);
-        _updateService.ReloadSettings(_settings);
+        AppSettings updated = _storageService.UpdateSettings(s => s.UpdateCheckIntervalHours = normalized);
+        _updateService.ReloadSettings(updated);
     }
 
     [RelayCommand]
@@ -527,13 +575,21 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        _settings.TitleButtonExcludedProcesses ??= [];
-        if (!TitleButtonVisibilityRules.IsProcessExcluded(normalized, _settings.TitleButtonExcludedProcesses))
+        bool added = false;
+        AppSettings updated = _storageService.UpdateSettings(s =>
         {
-            _settings.TitleButtonExcludedProcesses.Add(normalized);
-            _storageService.SaveSettings(_settings);
-            RefreshExcludedProcesses(_settings.TitleButtonExcludedProcesses);
-            _titleButtonService.ReloadSettings(_settings);
+            s.TitleButtonExcludedProcesses ??= [];
+            if (!TitleButtonVisibilityRules.IsProcessExcluded(normalized, s.TitleButtonExcludedProcesses))
+            {
+                s.TitleButtonExcludedProcesses.Add(normalized);
+                added = true;
+            }
+        });
+
+        if (added)
+        {
+            RefreshExcludedProcesses(updated.TitleButtonExcludedProcesses);
+            _titleButtonService.ReloadSettings(updated);
         }
 
         NewExcludedProcessName = string.Empty;
@@ -547,15 +603,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
-        _settings.TitleButtonExcludedProcesses ??= [];
-        int removed = _settings.TitleButtonExcludedProcesses.RemoveAll(p =>
-            string.Equals(TitleButtonVisibilityRules.NormalizeProcessName(p), processName, StringComparison.OrdinalIgnoreCase));
+        int removed = 0;
+        AppSettings updated = _storageService.UpdateSettings(s =>
+        {
+            s.TitleButtonExcludedProcesses ??= [];
+            removed = s.TitleButtonExcludedProcesses.RemoveAll(p =>
+                string.Equals(TitleButtonVisibilityRules.NormalizeProcessName(p), processName, StringComparison.OrdinalIgnoreCase));
+        });
 
         if (removed > 0)
         {
-            _storageService.SaveSettings(_settings);
-            RefreshExcludedProcesses(_settings.TitleButtonExcludedProcesses);
-            _titleButtonService.ReloadSettings(_settings);
+            RefreshExcludedProcesses(updated.TitleButtonExcludedProcesses);
+            _titleButtonService.ReloadSettings(updated);
         }
     }
 
@@ -637,8 +696,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void OnExcludedProcessesChangedFromService()
     {
         AppSettings latest = _storageService.LoadSettings();
-        _settings.TitleButtonExcludedProcesses = latest.TitleButtonExcludedProcesses ?? [];
-        RefreshExcludedProcesses(_settings.TitleButtonExcludedProcesses);
+        RefreshExcludedProcesses(latest.TitleButtonExcludedProcesses);
     }
 
     private void RefreshExcludedProcesses(IEnumerable<string>? items)
@@ -657,5 +715,17 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             ExcludedProcesses.Add(item);
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _titleButtonService.ExcludedProcessesChanged -= OnExcludedProcessesChangedFromService;
+        _updateService.AvailableUpdateChanged -= OnAvailableUpdateChanged;
     }
 }

@@ -2,17 +2,18 @@ using System.Diagnostics;
 using System.IO;
 using DeskCast.Core.Models;
 using DeskCast.Core.Services.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DeskCast.Core.Services;
 
 /// <summary>
-/// Применение пресета: перемещение открытых окон, параллельный запуск отсутствующих (Win32 и UWP)
-/// и потокобезопасный захват новых HWND без гонок.
+/// Применение пресета: перемещение открытых окон, запуск отсутствующих (Win32 и UWP)
+/// с единым циклом поллинга и потокобезопасным захватом новых HWND без гонок.
 /// </summary>
 public sealed class PresetApplier : IPresetApplier
 {
-    private const int PollIntervalMs = 150;
-    private const int ElectronSettleDelayMs = 250;
+    private const int DefaultPollIntervalMs = 150;
+    private const int DefaultElectronSettleDelayMs = 250;
 
     private readonly IMonitorService _monitorService;
     private readonly IWindowEnumerator _windowEnumerator;
@@ -22,7 +23,11 @@ public sealed class PresetApplier : IPresetApplier
     private readonly IAppLogger _logger;
     private readonly IAudioDeviceService? _audioDeviceService;
     private readonly IPresetActionRunner? _actionRunner;
+    private readonly Func<WindowSnapshot, (bool Started, string? Error)>? _processStarter;
+    private readonly int _pollIntervalMs;
+    private readonly int _electronSettleDelayMs;
 
+    [ActivatorUtilitiesConstructor]
     public PresetApplier(
         IMonitorService monitorService,
         IWindowEnumerator windowEnumerator,
@@ -32,6 +37,33 @@ public sealed class PresetApplier : IPresetApplier
         IAppLogger logger,
         IAudioDeviceService? audioDeviceService = null,
         IPresetActionRunner? actionRunner = null)
+        : this(
+            monitorService,
+            windowEnumerator,
+            windowMatcher,
+            windowManipulator,
+            storageService,
+            logger,
+            audioDeviceService,
+            actionRunner,
+            processStarter: null,
+            pollIntervalMs: DefaultPollIntervalMs,
+            electronSettleDelayMs: DefaultElectronSettleDelayMs)
+    {
+    }
+
+    public PresetApplier(
+        IMonitorService monitorService,
+        IWindowEnumerator windowEnumerator,
+        IWindowMatcher windowMatcher,
+        IWindowManipulator windowManipulator,
+        IStorageService storageService,
+        IAppLogger logger,
+        IAudioDeviceService? audioDeviceService,
+        IPresetActionRunner? actionRunner,
+        Func<WindowSnapshot, (bool Started, string? Error)>? processStarter,
+        int pollIntervalMs = DefaultPollIntervalMs,
+        int electronSettleDelayMs = DefaultElectronSettleDelayMs)
     {
         _monitorService = monitorService;
         _windowEnumerator = windowEnumerator;
@@ -41,12 +73,17 @@ public sealed class PresetApplier : IPresetApplier
         _logger = logger;
         _audioDeviceService = audioDeviceService;
         _actionRunner = actionRunner;
+        _processStarter = processStarter;
+        _pollIntervalMs = Math.Clamp(pollIntervalMs, 1, 1000);
+        _electronSettleDelayMs = Math.Clamp(electronSettleDelayMs, 0, 2000);
     }
 
     public Task<PresetApplyResult> ApplyAsync(
         Preset preset,
         CancellationToken cancellationToken = default,
-        nint anchorTopHwnd = 0)
+        nint anchorTopHwnd = 0,
+        IProgress<(int Done, int Total)>? progress = null,
+        bool launchMissingApps = true)
     {
         var activeEntries = preset.Windows.Where(w => w.IsEnabled).ToList();
         var activeActions = preset.Actions?.Where(a => a.IsEnabled).ToList() ?? [];
@@ -58,6 +95,8 @@ public sealed class PresetApplier : IPresetApplier
                 preset.AudioOutputDeviceName,
                 activeActions,
                 anchorTopHwnd,
+                progress,
+                launchMissingApps,
                 cancellationToken),
             cancellationToken);
     }
@@ -69,6 +108,8 @@ public sealed class PresetApplier : IPresetApplier
         string? audioOutputDeviceName,
         IReadOnlyList<PresetAction> activeActions,
         nint anchorTopHwnd,
+        IProgress<(int Done, int Total)>? progress,
+        bool launchMissingApps,
         CancellationToken cancellationToken)
     {
         var result = new PresetApplyResult();
@@ -111,8 +152,13 @@ public sealed class PresetApplier : IPresetApplier
             return result;
         }
 
+        int totalCount = activeEntries.Count;
+        int doneCount = 0;
+        progress?.Report((0, totalCount));
+
         // При сопоставлении учитываем и свёрнутые открытые окна.
-        var openWindows = _windowEnumerator.GetOpenWindows(includeMinimized: true);
+        bool presetHasExplorer = activeEntries.Any(IsExplorerEntry);
+        var openWindows = _windowEnumerator.GetOpenWindows(includeMinimized: true, resolveExplorerPaths: presetHasExplorer);
         var matched = _windowMatcher.Match(activeEntries, openWindows);
 
         var claimLock = new object();
@@ -134,6 +180,7 @@ public sealed class PresetApplier : IPresetApplier
                     result.SkippedElevatedCount++;
                     result.SkippedElevatedTitles.Add(entry.SummaryLabel);
                     _logger.Warn($"Пропущено окно с правами администратора (UIPI): {entry.SummaryLabel}");
+                    ReportProgress(progress, ref doneCount, totalCount);
                     continue;
                 }
 
@@ -142,6 +189,8 @@ public sealed class PresetApplier : IPresetApplier
                 {
                     zOrderEntries.Add((entry.ZOrder, i, existingWindow.Hwnd));
                 }
+
+                ReportProgress(progress, ref doneCount, totalCount);
             }
             else
             {
@@ -151,10 +200,29 @@ public sealed class PresetApplier : IPresetApplier
 
         if (pendingLaunchEntries.Count > 0)
         {
-            int timeoutMs = Math.Clamp(_storageService.LoadSettings().LaunchTimeoutMs, 2000, 60000);
-            var launchTasks = pendingLaunchEntries.Select(item =>
-                LaunchAndPlaceAsync(item.Entry, item.Index, monitors, claimedHandles, claimLock, zOrderEntries, timeoutMs, result, cancellationToken));
-            await Task.WhenAll(launchTasks).ConfigureAwait(false);
+            if (launchMissingApps)
+            {
+                int timeoutMs = Math.Clamp(_storageService.LoadSettings().LaunchTimeoutMs, 2000, 60000);
+                await LaunchAndPlacePendingAsync(
+                    pendingLaunchEntries,
+                    monitors,
+                    claimedHandles,
+                    claimLock,
+                    zOrderEntries,
+                    timeoutMs,
+                    result,
+                    progress,
+                    () => ReportProgress(progress, ref doneCount, totalCount),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                _logger.Info($"Автовосстановление: пропущен запуск {pendingLaunchEntries.Count} закрытых приложений.");
+                for (int i = 0; i < pendingLaunchEntries.Count; i++)
+                {
+                    ReportProgress(progress, ref doneCount, totalCount);
+                }
+            }
         }
 
         ApplyExtraWindowsPolicy(extraWindowsPolicy, result, cancellationToken);
@@ -182,7 +250,7 @@ public sealed class PresetApplier : IPresetApplier
             return;
         }
 
-        var remainingOpen = _windowEnumerator.GetOpenWindows(includeMinimized: false);
+        var remainingOpen = _windowEnumerator.GetOpenWindows(includeMinimized: false, resolveExplorerPaths: false);
         foreach (OpenWindowInfo window in remainingOpen)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -274,141 +342,254 @@ public sealed class PresetApplier : IPresetApplier
         }
     }
 
-    private async Task LaunchAndPlaceAsync(
-        WindowSnapshot entry,
-        int entryIndex,
+    /// <summary>
+    /// Запускает отсутствующие приложения и ожидает появления их окон в едином цикле поллинга,
+    /// исключая многократный вызов GetOpenWindows и лишний обход IShellWindows.
+    /// </summary>
+    private async Task LaunchAndPlacePendingAsync(
+        IReadOnlyList<(WindowSnapshot Entry, int Index)> pendingEntries,
         IReadOnlyList<MonitorInfo> monitors,
         HashSet<nint> claimedHandles,
         object claimLock,
         List<(int ZOrder, int Index, nint Hwnd)> zOrderEntries,
         int timeoutMs,
         PresetApplyResult result,
+        IProgress<(int Done, int Total)>? progress,
+        Action markItemDone,
         CancellationToken cancellationToken)
     {
-        if (!TryStartProcess(entry, out string? startError))
-        {
-            lock (claimLock)
-            {
-                result.FailedItems.Add(startError ?? $"Не удалось запустить: {entry.SummaryLabel}");
-            }
-            return;
-        }
+        var waiting = new List<(WindowSnapshot Entry, int Index)>(pendingEntries.Count);
 
-        Stopwatch sw = Stopwatch.StartNew();
-        OpenWindowInfo? appearedWindow = null;
-
-        while (sw.ElapsedMilliseconds < timeoutMs)
+        foreach ((WindowSnapshot entry, int index) in pendingEntries)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var currentWindows = _windowEnumerator.GetOpenWindows(includeMinimized: false);
+            if (!StartProcess(entry, out string? startError))
+            {
+                lock (claimLock)
+                {
+                    result.FailedItems.Add(startError ?? $"Не удалось запустить: {entry.SummaryLabel}");
+                }
+
+                markItemDone();
+                continue;
+            }
+
+            waiting.Add((entry, index));
+        }
+
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        var placementTasks = new List<Task>(waiting.Count);
+        var sw = Stopwatch.StartNew();
+
+        while (waiting.Count > 0 && sw.ElapsedMilliseconds < timeoutMs)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            bool needExplorerPaths = waiting.Any(item => IsExplorerEntry(item.Entry));
+            var currentWindows = _windowEnumerator.GetOpenWindows(
+                includeMinimized: false,
+                resolveExplorerPaths: needExplorerPaths);
+
+            var claimedOnThisTick = new List<(WindowSnapshot Entry, int Index, OpenWindowInfo Window)>();
+
             lock (claimLock)
             {
-                var candidates = currentWindows
-                    .Where(w => !claimedHandles.Contains(w.Hwnd) && WindowMatcher.IsProcessMatch(entry, w))
-                    .ToList();
-
-                if (WindowTitleAnalyzer.IsBrowserProcess(entry.ProcessName) || entry.IsPrivateWindow)
+                for (int wIdx = waiting.Count - 1; wIdx >= 0; wIdx--)
                 {
-                    candidates = candidates
-                        .Where(w => w.IsPrivateWindow == entry.IsPrivateWindow)
-                        .ToList();
-                }
+                    (WindowSnapshot entry, int entryIndex) = waiting[wIdx];
+                    OpenWindowInfo? appeared = FindMatchingCandidate(entry, currentWindows, claimedHandles);
+                    if (appeared is null)
+                    {
+                        continue;
+                    }
 
-                if (!string.IsNullOrWhiteSpace(entry.ExplorerPath))
-                {
-                    string expectedPath = WindowMatcher.NormalizeExplorerPath(entry.ExplorerPath);
-                    appearedWindow = candidates.FirstOrDefault(w =>
-                        !string.IsNullOrWhiteSpace(w.ExplorerPath) &&
-                        string.Equals(
-                            WindowMatcher.NormalizeExplorerPath(w.ExplorerPath),
-                            expectedPath,
-                            StringComparison.OrdinalIgnoreCase));
-                }
-
-                appearedWindow ??= candidates.FirstOrDefault();
-
-                if (appearedWindow is not null)
-                {
-                    claimedHandles.Add(appearedWindow.Hwnd);
-                    result.MatchedHandles.Add(appearedWindow.Hwnd);
-                    zOrderEntries.Add((entry.ZOrder, entryIndex, appearedWindow.Hwnd));
+                    claimedHandles.Add(appeared.Hwnd);
+                    result.MatchedHandles.Add(appeared.Hwnd);
+                    zOrderEntries.Add((entry.ZOrder, entryIndex, appeared.Hwnd));
+                    waiting.RemoveAt(wIdx);
+                    claimedOnThisTick.Add((entry, entryIndex, appeared));
                 }
             }
 
-            if (appearedWindow is not null)
+            foreach ((WindowSnapshot entry, _, OpenWindowInfo appeared) in claimedOnThisTick)
+            {
+                placementTasks.Add(PlaceLaunchedWindowAsync(
+                    entry,
+                    appeared,
+                    monitors,
+                    claimLock,
+                    result,
+                    markItemDone,
+                    cancellationToken));
+            }
+
+            if (waiting.Count == 0)
             {
                 break;
             }
 
-            await Task.Delay(PollIntervalMs, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(_pollIntervalMs, cancellationToken).ConfigureAwait(false);
         }
 
-        if (appearedWindow is null)
+        if (waiting.Count > 0)
         {
+            foreach ((WindowSnapshot entry, _) in waiting)
+            {
+                lock (claimLock)
+                {
+                    result.FailedItems.Add($"Таймаут ожидания окна: {entry.SummaryLabel}");
+                }
+
+                _logger.Warn($"Таймаут ожидания окна ({timeoutMs} мс): {entry.SummaryLabel}");
+                markItemDone();
+            }
+        }
+
+        if (placementTasks.Count > 0)
+        {
+            await Task.WhenAll(placementTasks).ConfigureAwait(false);
+        }
+
+        _ = progress;
+    }
+
+    private async Task PlaceLaunchedWindowAsync(
+        WindowSnapshot entry,
+        OpenWindowInfo appearedWindow,
+        IReadOnlyList<MonitorInfo> monitors,
+        object claimLock,
+        PresetApplyResult result,
+        Action markItemDone,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            MonitorInfo? targetMonitor = WindowRectMath.ResolveTargetMonitor(entry, monitors);
+            if (targetMonitor is null)
+            {
+                return;
+            }
+
+            WindowRect targetRect = WindowRectMath.AdaptRectToMonitor(entry, targetMonitor);
+            WindowMoveStatus status = await _windowManipulator.MoveWindowAsync(
+                appearedWindow.Hwnd,
+                targetRect,
+                targetMonitor,
+                entry.WindowState,
+                cancellationToken).ConfigureAwait(false);
+
+            // Повторная проверка спустя ElectronSettleDelayMs: защита от Electron/IDE, восстанавливающих свои прошлые координаты.
+            if (status == WindowMoveStatus.Success && entry.WindowState == SavedWindowState.Normal && _electronSettleDelayMs > 0)
+            {
+                await Task.Delay(_electronSettleDelayMs, cancellationToken).ConfigureAwait(false);
+                var refreshed = _windowEnumerator
+                    .GetOpenWindows(includeMinimized: false, resolveExplorerPaths: false)
+                    .FirstOrDefault(w => w.Hwnd == appearedWindow.Hwnd);
+
+                if (refreshed is not null &&
+                    (Math.Abs(refreshed.VisibleBounds.Left - targetRect.Left) > 4 ||
+                     Math.Abs(refreshed.VisibleBounds.Top - targetRect.Top) > 4 ||
+                     Math.Abs(refreshed.VisibleBounds.Width - targetRect.Width) > 4 ||
+                     Math.Abs(refreshed.VisibleBounds.Height - targetRect.Height) > 4))
+                {
+                    await _windowManipulator.MoveWindowAsync(
+                        appearedWindow.Hwnd,
+                        targetRect,
+                        targetMonitor,
+                        entry.WindowState,
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+
             lock (claimLock)
             {
-                result.FailedItems.Add($"Таймаут ожидания окна: {entry.SummaryLabel}");
+                switch (status)
+                {
+                    case WindowMoveStatus.Success:
+                        result.LaunchedCount++;
+                        break;
+                    case WindowMoveStatus.AccessDenied:
+                        result.SkippedElevatedCount++;
+                        result.SkippedElevatedTitles.Add(entry.SummaryLabel);
+                        break;
+                    case WindowMoveStatus.Hung:
+                        result.SkippedHungCount++;
+                        result.SkippedHungTitles.Add(entry.SummaryLabel);
+                        break;
+                    default:
+                        result.FailedItems.Add($"Ошибка размещения после запуска: {entry.SummaryLabel}");
+                        break;
+                }
             }
-            _logger.Warn($"Таймаут ожидания окна ({timeoutMs} мс): {entry.SummaryLabel}");
-            return;
+        }
+        finally
+        {
+            markItemDone();
+        }
+    }
+
+    private static OpenWindowInfo? FindMatchingCandidate(
+        WindowSnapshot entry,
+        IReadOnlyList<OpenWindowInfo> currentWindows,
+        HashSet<nint> claimedHandles)
+    {
+        var candidates = currentWindows
+            .Where(w => !claimedHandles.Contains(w.Hwnd) && WindowMatcher.IsProcessMatch(entry, w))
+            .ToList();
+
+        if (WindowTitleAnalyzer.IsBrowserProcess(entry.ProcessName) || entry.IsPrivateWindow)
+        {
+            candidates = candidates
+                .Where(w => w.IsPrivateWindow == entry.IsPrivateWindow)
+                .ToList();
         }
 
-        MonitorInfo? targetMonitor = WindowRectMath.ResolveTargetMonitor(entry, monitors);
-        if (targetMonitor is null)
+        if (!string.IsNullOrWhiteSpace(entry.ExplorerPath))
         {
-            return;
-        }
-
-        WindowRect targetRect = WindowRectMath.AdaptRectToMonitor(entry, targetMonitor);
-        WindowMoveStatus status = await _windowManipulator.MoveWindowAsync(
-            appearedWindow.Hwnd,
-            targetRect,
-            targetMonitor,
-            entry.WindowState,
-            cancellationToken).ConfigureAwait(false);
-
-        // Повторная проверка спустя 250 мс: защита от Electron/IDE, восстанавливающих свои прошлые координаты.
-        if (status == WindowMoveStatus.Success && entry.WindowState == SavedWindowState.Normal)
-        {
-            await Task.Delay(ElectronSettleDelayMs, cancellationToken).ConfigureAwait(false);
-            var refreshed = _windowEnumerator.GetOpenWindows(includeMinimized: false)
-                .FirstOrDefault(w => w.Hwnd == appearedWindow.Hwnd);
-            if (refreshed is not null &&
-                (Math.Abs(refreshed.VisibleBounds.Left - targetRect.Left) > 4 ||
-                 Math.Abs(refreshed.VisibleBounds.Top - targetRect.Top) > 4 ||
-                 Math.Abs(refreshed.VisibleBounds.Width - targetRect.Width) > 4 ||
-                 Math.Abs(refreshed.VisibleBounds.Height - targetRect.Height) > 4))
+            string expectedPath = WindowMatcher.NormalizeExplorerPath(entry.ExplorerPath);
+            OpenWindowInfo? byExplorerPath = candidates.FirstOrDefault(w =>
+                !string.IsNullOrWhiteSpace(w.ExplorerPath) &&
+                string.Equals(
+                    WindowMatcher.NormalizeExplorerPath(w.ExplorerPath),
+                    expectedPath,
+                    StringComparison.OrdinalIgnoreCase));
+            if (byExplorerPath is not null)
             {
-                await _windowManipulator.MoveWindowAsync(
-                    appearedWindow.Hwnd,
-                    targetRect,
-                    targetMonitor,
-                    entry.WindowState,
-                    cancellationToken).ConfigureAwait(false);
+                return byExplorerPath;
             }
         }
 
-        lock (claimLock)
+        return candidates.FirstOrDefault();
+    }
+
+    private static bool IsExplorerEntry(WindowSnapshot entry)
+    {
+        return !string.IsNullOrWhiteSpace(entry.ExplorerPath) ||
+               string.Equals(entry.ClassName, "CabinetWClass", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(entry.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void ReportProgress(IProgress<(int Done, int Total)>? progress, ref int doneCount, int totalCount)
+    {
+        int current = Interlocked.Increment(ref doneCount);
+        progress?.Report((Math.Min(current, totalCount), totalCount));
+    }
+
+    private bool StartProcess(WindowSnapshot entry, out string? error)
+    {
+        if (_processStarter is not null)
         {
-            switch (status)
-            {
-                case WindowMoveStatus.Success:
-                    result.LaunchedCount++;
-                    break;
-                case WindowMoveStatus.AccessDenied:
-                    result.SkippedElevatedCount++;
-                    result.SkippedElevatedTitles.Add(entry.SummaryLabel);
-                    break;
-                case WindowMoveStatus.Hung:
-                    result.SkippedHungCount++;
-                    result.SkippedHungTitles.Add(entry.SummaryLabel);
-                    break;
-                default:
-                    result.FailedItems.Add($"Ошибка размещения после запуска: {entry.SummaryLabel}");
-                    break;
-            }
+            (bool started, string? customError) = _processStarter(entry);
+            error = customError;
+            return started;
         }
+
+        return TryStartProcess(entry, out error);
     }
 
     private bool TryStartProcess(WindowSnapshot entry, out string? error)

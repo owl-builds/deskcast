@@ -1,5 +1,3 @@
-using System.Windows;
-using System.Windows.Threading;
 using DeskCast.Core.Native;
 using DeskCast.Core.Services.Interfaces;
 
@@ -10,6 +8,7 @@ namespace DeskCast.Core.Services;
 /// </summary>
 public sealed class WindowEventMonitorService : IWindowEventMonitorService
 {
+    private readonly IUiDispatcher _uiDispatcher;
     private readonly IAppLogger _logger;
     private readonly WinEventDelegate _winEventDelegate;
     private readonly List<nint> _hookHandles = [];
@@ -19,10 +18,15 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
     private int _acquireCount;
     private bool _hooksInstalled;
     private bool _disposed;
+    private nint _trackedLocationHwnd;
     private nint _pendingLocationHwnd;
     private bool _locationDispatchPending;
 
+    private static readonly uint CurrentProcessId = (uint)Environment.ProcessId;
+
     public event Action<nint>? ForegroundChanged;
+    public event Action? MenuStarted;
+    public event Action? MenuEnded;
     public event Action<nint>? MoveSizeStarted;
     public event Action<nint>? MoveSizeEnded;
     public event Action<nint>? WindowLocationChanged;
@@ -31,8 +35,15 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
     public event Action<nint>? WindowDestroyed;
     public event Action<nint, bool>? WindowCloakChanged;
 
-    public WindowEventMonitorService(IAppLogger logger)
+    public nint TrackedLocationHwnd
     {
+        get => Volatile.Read(ref _trackedLocationHwnd);
+        set => Volatile.Write(ref _trackedLocationHwnd, value);
+    }
+
+    public WindowEventMonitorService(IUiDispatcher uiDispatcher, IAppLogger logger)
+    {
+        _uiDispatcher = uiDispatcher;
         _logger = logger;
         _winEventDelegate = OnWinEvent;
     }
@@ -49,7 +60,7 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
             _acquireCount++;
             if (_acquireCount == 1 && !_hooksInstalled)
             {
-                RunOnUiThread(InstallHooks);
+                _uiDispatcher.Invoke(InstallHooks);
             }
         }
     }
@@ -66,7 +77,7 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
             _acquireCount--;
             if (_acquireCount == 0 && _hooksInstalled)
             {
-                RunOnUiThread(UninstallHooks);
+                _uiDispatcher.Invoke(UninstallHooks);
             }
         }
     }
@@ -179,12 +190,55 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
         uint dwEventThread,
         uint dwmsEventTime)
     {
-        if (_disposed ||
-            hwnd == nint.Zero ||
-            idObject != NativeConstants.OBJID_WINDOW ||
-            idChild != NativeConstants.CHILDID_SELF)
+        if (_disposed || hwnd == nint.Zero)
         {
             return;
+        }
+
+        if (eventType is NativeConstants.EVENT_SYSTEM_MENUSTART
+            or NativeConstants.EVENT_SYSTEM_MENUPOPUPSTART
+            or NativeConstants.EVENT_SYSTEM_MENUEND
+            or NativeConstants.EVENT_SYSTEM_MENUPOPUPEND)
+        {
+            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == CurrentProcessId)
+            {
+                return;
+            }
+
+            lock (_sync)
+            {
+                if (_ignoredWindows.Contains(hwnd))
+                {
+                    return;
+                }
+            }
+
+            if (eventType is NativeConstants.EVENT_SYSTEM_MENUSTART or NativeConstants.EVENT_SYSTEM_MENUPOPUPSTART)
+            {
+                MenuStarted?.Invoke();
+            }
+            else
+            {
+                MenuEnded?.Invoke();
+            }
+
+            return;
+        }
+
+        if (idObject != NativeConstants.OBJID_WINDOW || idChild != NativeConstants.CHILDID_SELF)
+        {
+            return;
+        }
+
+        // Отсекаем LOCATIONCHANGE фоновых окон максимально дёшево до захвата lock и Dispatcher.
+        if (eventType == NativeConstants.EVENT_OBJECT_LOCATIONCHANGE)
+        {
+            nint tracked = Volatile.Read(ref _trackedLocationHwnd);
+            if (tracked == nint.Zero || hwnd != tracked)
+            {
+                return;
+            }
         }
 
         lock (_sync)
@@ -237,42 +291,32 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
 
     private void ScheduleCoalescedLocationChange(nint hwnd)
     {
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null)
+        lock (_sync)
         {
-            WindowLocationChanged?.Invoke(hwnd);
-            return;
+            _pendingLocationHwnd = hwnd;
+            if (_locationDispatchPending)
+            {
+                return;
+            }
+
+            _locationDispatchPending = true;
         }
 
-        _pendingLocationHwnd = hwnd;
-        if (_locationDispatchPending)
+        _uiDispatcher.BeginInvokeRender(() =>
         {
-            return;
-        }
+            nint targetHwnd;
+            lock (_sync)
+            {
+                _locationDispatchPending = false;
+                targetHwnd = _pendingLocationHwnd;
+                _pendingLocationHwnd = nint.Zero;
+            }
 
-        _locationDispatchPending = true;
-        dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
-        {
-            _locationDispatchPending = false;
-            nint targetHwnd = _pendingLocationHwnd;
-            _pendingLocationHwnd = nint.Zero;
-            if (!_disposed && targetHwnd != nint.Zero)
+            if (!_disposed && targetHwnd != nint.Zero && targetHwnd == Volatile.Read(ref _trackedLocationHwnd))
             {
                 WindowLocationChanged?.Invoke(targetHwnd);
             }
         });
-    }
-
-    private static void RunOnUiThread(Action action)
-    {
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.Invoke(action);
     }
 
     public void Dispose()
@@ -286,8 +330,9 @@ public sealed class WindowEventMonitorService : IWindowEventMonitorService
 
             _disposed = true;
             _acquireCount = 0;
+            Volatile.Write(ref _trackedLocationHwnd, nint.Zero);
         }
 
-        RunOnUiThread(UninstallHooks);
+        _uiDispatcher.Invoke(UninstallHooks);
     }
 }

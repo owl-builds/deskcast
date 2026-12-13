@@ -39,22 +39,6 @@ public sealed record TitleButtonWindowContext
 /// </summary>
 public static class TitleButtonVisibilityRules
 {
-    private static readonly HashSet<string> ExcludedClassNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Progman",
-        "WorkerW",
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "Windows.UI.Core.CoreWindow",
-        "MultitaskingViewFrame",
-        "ForegroundStaging",
-        "ApplicationManager_DesktopShellWindow",
-        "Xaml_WindowedPopupClass",
-        "NotifyIconOverflowWindow",
-        "TopLevelWindowForOverflowXamlIsland",
-        "#32768"
-    };
-
     public static bool ShouldShowButton(TitleButtonWindowContext ctx)
     {
         return TryEvaluate(ctx, out _);
@@ -81,7 +65,7 @@ public static class TitleButtonVisibilityRules
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(ctx.ClassName) || ExcludedClassNames.Contains(ctx.ClassName))
+        if (SystemWindowFilter.IsExcludedClass(ctx.ClassName))
         {
             reason = "excluded_class";
             return false;

@@ -7,18 +7,28 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using DeskCast.Core.Models;
 using DeskCast.Core.Native;
+using DeskCast.Core.Services.Interfaces;
 
 namespace DeskCast.Views;
 
 /// <summary>
 /// Компактная неактивируемая кнопка-оверлей для переноса активного окна на другой монитор.
 /// </summary>
-public partial class TitleButtonWindow : Window
+public partial class TitleButtonWindow : Window, ITitleButtonView
 {
+    private static readonly SolidColorBrush DarkIconBrush = CreateFrozenBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush DarkHoverBrush = CreateFrozenBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF));
+    private static readonly SolidColorBrush DarkPressedBrush = CreateFrozenBrush(Color.FromArgb(0x42, 0xFF, 0xFF, 0xFF));
+
+    private static readonly SolidColorBrush LightIconBrush = CreateFrozenBrush(Color.FromArgb(0xCC, 0x11, 0x18, 0x27));
+    private static readonly SolidColorBrush LightHoverBrush = CreateFrozenBrush(Color.FromArgb(0x1A, 0x00, 0x00, 0x00));
+    private static readonly SolidColorBrush LightPressedBrush = CreateFrozenBrush(Color.FromArgb(0x2E, 0x00, 0x00, 0x00));
+
     private bool _allowClose;
     private nint _hwnd;
     private HwndSource? _hwndSource;
     private string _currentProcessName = string.Empty;
+    private bool _isLightBackground;
 
     public nint Handle => _hwnd;
 
@@ -36,34 +46,22 @@ public partial class TitleButtonWindow : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         if (_hwnd != nint.Zero)
         {
-            ApplyOverlayExStyles();
+            NativeWindowOverlayHelper.ApplyNoActivateStyle(_hwnd);
             _hwndSource = HwndSource.FromHwnd(_hwnd);
             _hwndSource?.AddHook(WndProc);
         }
     }
 
-    private void ApplyOverlayExStyles()
-    {
-        if (_hwnd == nint.Zero)
-        {
-            return;
-        }
-
-        long exStyle = NativeMethods.GetWindowLongPtrW(_hwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-        exStyle |= NativeConstants.WS_EX_NOACTIVATE | NativeConstants.WS_EX_TOOLWINDOW;
-        exStyle &= ~NativeConstants.WS_EX_TOPMOST;
-        NativeMethods.SetWindowLongPtrW(_hwnd, NativeConstants.GWL_EXSTYLE, (nint)exStyle);
-    }
-
-    public void PositionOverTarget(WindowRect rectPx, nint targetHwnd, string processName)
+    public void PositionOverTarget(WindowRect rectPx, nint targetHwnd, string processName, bool isLightBackground = false)
     {
         _currentProcessName = processName;
+        ApplyContrastBrushes(isLightBackground);
 
         bool wasHidden = !IsVisible;
         if (_hwnd == nint.Zero)
         {
             _hwnd = new WindowInteropHelper(this).EnsureHandle();
-            ApplyOverlayExStyles();
+            NativeWindowOverlayHelper.ApplyNoActivateStyle(_hwnd);
         }
 
         if (wasHidden)
@@ -72,83 +70,9 @@ public partial class TitleButtonWindow : Window
             UpdateLayout();
         }
 
-        if (_hwnd == nint.Zero || targetHwnd == nint.Zero || !NativeMethods.IsWindow(targetHwnd))
+        if (!NativeWindowOverlayHelper.TryPositionTitleButtonOverTarget(_hwnd, targetHwnd, rectPx))
         {
-            return;
-        }
-
-        bool targetIsTopmost = IsTopmostWindow(targetHwnd);
-        bool btnIsTopmost = IsTopmostWindow(_hwnd);
-
-        uint flags = NativeConstants.SWP_NOACTIVATE | NativeConstants.SWP_NOOWNERZORDER | NativeConstants.SWP_SHOWWINDOW;
-        nint insertAfter;
-
-        if (!targetIsTopmost)
-        {
-            if (btnIsTopmost)
-            {
-                NativeMethods.SetWindowPos(
-                    _hwnd,
-                    NativeConstants.HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    NativeConstants.SWP_NOMOVE | NativeConstants.SWP_NOSIZE | NativeConstants.SWP_NOACTIVATE | NativeConstants.SWP_NOOWNERZORDER);
-            }
-
-            nint prevVisibleSameLayer = FindPreviousVisibleWindowInSameLayer(targetHwnd, expectTopmost: false);
-            insertAfter = prevVisibleSameLayer != nint.Zero ? prevVisibleSameLayer : NativeConstants.HWND_TOP;
-        }
-        else
-        {
-            nint prevVisibleTopmost = FindPreviousVisibleWindowInSameLayer(targetHwnd, expectTopmost: true);
-            insertAfter = prevVisibleTopmost != nint.Zero ? prevVisibleTopmost : NativeConstants.HWND_TOPMOST;
-        }
-
-        NativeMethods.SetWindowPos(
-            _hwnd,
-            insertAfter,
-            rectPx.Left,
-            rectPx.Top,
-            rectPx.Width,
-            rectPx.Height,
-            flags);
-
-        // Страховка: если после SetWindowPos кнопка всё же оказалась ниже целевого окна,
-        // поднимаем её поверх него нативно (для non-topmost через кратковременный HWND_TOPMOST -> HWND_NOTOPMOST).
-        if (IsWindowAbove(targetHwnd, _hwnd))
-        {
-            if (targetIsTopmost)
-            {
-                NativeMethods.SetWindowPos(
-                    _hwnd,
-                    NativeConstants.HWND_TOPMOST,
-                    rectPx.Left,
-                    rectPx.Top,
-                    rectPx.Width,
-                    rectPx.Height,
-                    flags);
-            }
-            else
-            {
-                NativeMethods.SetWindowPos(
-                    _hwnd,
-                    NativeConstants.HWND_TOPMOST,
-                    rectPx.Left,
-                    rectPx.Top,
-                    rectPx.Width,
-                    rectPx.Height,
-                    flags);
-                NativeMethods.SetWindowPos(
-                    _hwnd,
-                    NativeConstants.HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    NativeConstants.SWP_NOMOVE | NativeConstants.SWP_NOSIZE | NativeConstants.SWP_NOACTIVATE | NativeConstants.SWP_NOOWNERZORDER);
-            }
+            HideButton();
         }
     }
 
@@ -185,57 +109,6 @@ public partial class TitleButtonWindow : Window
         base.OnClosing(e);
     }
 
-    private nint FindPreviousVisibleWindowInSameLayer(nint targetHwnd, bool expectTopmost)
-    {
-        nint cur = targetHwnd;
-        for (int i = 0; i < 32; i++)
-        {
-            cur = NativeMethods.GetWindow(cur, NativeConstants.GW_HWNDPREV);
-            if (cur == nint.Zero)
-            {
-                return nint.Zero;
-            }
-
-            if (cur == _hwnd || !NativeMethods.IsWindowVisible(cur))
-            {
-                continue;
-            }
-
-            if (IsTopmostWindow(cur) == expectTopmost)
-            {
-                return cur;
-            }
-        }
-
-        return nint.Zero;
-    }
-
-    private static bool IsTopmostWindow(nint hwnd)
-    {
-        long exStyle = NativeMethods.GetWindowLongPtrW(hwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-        return (exStyle & NativeConstants.WS_EX_TOPMOST) != 0;
-    }
-
-    private static bool IsWindowAbove(nint candidateAbove, nint candidateBelow)
-    {
-        nint cur = candidateBelow;
-        for (int i = 0; i < 512; i++)
-        {
-            cur = NativeMethods.GetWindow(cur, NativeConstants.GW_HWNDPREV);
-            if (cur == nint.Zero)
-            {
-                return false;
-            }
-
-            if (cur == candidateAbove)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         if (msg == NativeConstants.WM_MOUSEACTIVATE)
@@ -247,20 +120,42 @@ public partial class TitleButtonWindow : Window
         return nint.Zero;
     }
 
+    private void ApplyContrastBrushes(bool isLightBackground)
+    {
+        if (_isLightBackground == isLightBackground && SwapIcon.Foreground is not null)
+        {
+            return;
+        }
+
+        _isLightBackground = isLightBackground;
+        SwapIcon.Foreground = isLightBackground ? LightIconBrush : DarkIconBrush;
+        if (RootBorder.IsMouseOver)
+        {
+            RootBorder.Background = isLightBackground ? LightHoverBrush : DarkHoverBrush;
+        }
+    }
+
+    private void RootBorder_OnMouseEnter(object sender, MouseEventArgs e)
+    {
+        RootBorder.Background = _isLightBackground ? LightHoverBrush : DarkHoverBrush;
+    }
+
     private void RootBorder_OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        RootBorder.Background = new SolidColorBrush(Color.FromArgb(0x4C, 0xFF, 0xFF, 0xFF));
+        RootBorder.Background = _isLightBackground ? LightPressedBrush : DarkPressedBrush;
     }
 
     private void RootBorder_OnMouseLeave(object sender, MouseEventArgs e)
     {
-        RootBorder.ClearValue(Border.BackgroundProperty);
+        RootBorder.Background = Brushes.Transparent;
     }
 
     private void RootBorder_OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
-        RootBorder.ClearValue(Border.BackgroundProperty);
+        RootBorder.Background = RootBorder.IsMouseOver
+            ? (_isLightBackground ? LightHoverBrush : DarkHoverBrush)
+            : Brushes.Transparent;
         TransferRequested?.Invoke();
     }
 
@@ -275,7 +170,7 @@ public partial class TitleButtonWindow : Window
 
         if (_hwnd != nint.Zero)
         {
-            NativeMethods.SetForegroundWindow(_hwnd);
+            NativeWindowOverlayHelper.SafeBringToFront(_hwnd, bringToTop: false);
         }
 
         ButtonContextMenu.PlacementTarget = RootBorder;
@@ -286,5 +181,12 @@ public partial class TitleButtonWindow : Window
     private void ExcludeProcessMenuItem_OnClick(object sender, RoutedEventArgs e)
     {
         ExcludeCurrentProcessRequested?.Invoke();
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 }

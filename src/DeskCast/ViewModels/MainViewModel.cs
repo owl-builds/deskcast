@@ -10,7 +10,7 @@ namespace DeskCast.ViewModels;
 /// <summary>
 /// Главная ViewModel управления пресетами, снятием раскладок и глобальными хоткеями.
 /// </summary>
-public sealed partial class MainViewModel : ObservableObject
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private const string PresetActionPrefix = "preset:";
     public const string QuickSwitcherActionId = "system:quick_switcher";
@@ -25,13 +25,23 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly IDisplayChangeMonitorService _displayChangeMonitorService;
     private readonly IAppLogger _logger;
 
+    private sealed record DeletedPresetUndoEntry(Preset Preset, int OriginalIndex, bool WasLastApplied);
+
     private CancellationTokenSource? _applyCts;
+    private bool _isUserCancelRequested;
+    private DeletedPresetUndoEntry? _pendingUndoDelete;
+    private Timer? _undoExpireTimer;
+    private readonly object _undoSync = new();
+    private bool _disposed;
 
     public IIconService IconService { get; }
     public ObservableCollection<Preset> Presets { get; } = [];
+    public ObservableCollection<Preset> FilteredPresets { get; } = [];
     public ObservableCollection<MonitorInfo> Monitors { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedPreset))]
+    [NotifyPropertyChangedFor(nameof(CanDeleteSelectedPreset))]
     private Preset? _selectedPreset;
 
     [ObservableProperty]
@@ -39,9 +49,36 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNotApplying))]
+    [NotifyPropertyChangedFor(nameof(CanDeleteSelectedPreset))]
+    [NotifyPropertyChangedFor(nameof(CanDragDropPresets))]
     private bool _isApplying;
 
     public bool IsNotApplying => !IsApplying;
+    public bool HasSelectedPreset => SelectedPreset is not null;
+    public bool CanDeleteSelectedPreset => HasSelectedPreset && IsNotApplying;
+    public bool CanDragDropPresets => !IsSearchActive && IsNotApplying;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearchActive))]
+    [NotifyPropertyChangedFor(nameof(IsSearchBoxVisible))]
+    [NotifyPropertyChangedFor(nameof(CanDragDropPresets))]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearchBoxVisible))]
+    private bool _isSearchExplicitlyOpened;
+
+    public bool IsSearchActive => !string.IsNullOrWhiteSpace(SearchQuery);
+    public bool IsSearchBoxVisible => Presets.Count >= 6 || IsSearchExplicitlyOpened || IsSearchActive;
+
+    [ObservableProperty]
+    private bool _canUndoDelete;
+
+    [ObservableProperty]
+    private string _undoDeleteMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _applyProgressText = string.Empty;
 
     [ObservableProperty]
     private string _statusMessage = string.Empty;
@@ -92,6 +129,7 @@ public sealed partial class MainViewModel : ObservableObject
         _logger = logger;
 
         _hotkeyService.HotkeyPressed += OnHotkeyPressed;
+        _displayChangeMonitorService.DisplayTopologyChanged += OnDisplayTopologyChanged;
         _displayChangeMonitorService.DisplayConfigurationSettled += OnDisplayConfigurationSettled;
         LoadPresets();
         LoadLastAppliedPresetId();
@@ -146,11 +184,22 @@ public sealed partial class MainViewModel : ObservableObject
         };
     }
 
+    partial void OnSelectedEditorChanged(PresetEditorViewModel? oldValue, PresetEditorViewModel? newValue)
+    {
+        oldValue?.Dispose();
+    }
+
     partial void OnSelectedPresetChanged(Preset? value)
     {
         SelectedEditor = value is null
             ? null
-            : new PresetEditorViewModel(value, IconService, SaveEditedPreset, HasHotkeyConflict, _audioDeviceService);
+            : new PresetEditorViewModel(
+                value,
+                IconService,
+                SaveEditedPresetMetadata,
+                HasHotkeyConflict,
+                _audioDeviceService,
+                onHotkeySaved: RegisterPresetHotkey);
     }
 
     [RelayCommand]
@@ -172,6 +221,7 @@ public sealed partial class MainViewModel : ObservableObject
             captured.Hotkey = FindNextAvailableStockHotkey();
 
             Presets.Add(captured);
+            RefreshFilteredPresets();
             SelectedPreset = captured;
             PersistPresets();
             RegisterPresetHotkey(captured);
@@ -232,7 +282,13 @@ public sealed partial class MainViewModel : ObservableObject
             SelectedPreset.UpdatedAtUtc = DateTime.UtcNow;
             SelectedPreset.NotifyWindowsCountChanged();
 
-            SelectedEditor = new PresetEditorViewModel(SelectedPreset, IconService, SaveEditedPreset, HasHotkeyConflict, _audioDeviceService);
+            SelectedEditor = new PresetEditorViewModel(
+                SelectedPreset,
+                IconService,
+                SaveEditedPresetMetadata,
+                HasHotkeyConflict,
+                _audioDeviceService,
+                onHotkeySaved: RegisterPresetHotkey);
             PersistPresets();
             PresetsChanged?.Invoke();
 
@@ -256,25 +312,189 @@ public sealed partial class MainViewModel : ObservableObject
         await ApplyPresetAsync(SelectedPreset);
     }
 
+    partial void OnSearchQueryChanged(string value)
+    {
+        RefreshFilteredPresets();
+    }
+
+    public void OpenSearch()
+    {
+        IsSearchExplicitlyOpened = true;
+        OnPropertyChanged(nameof(IsSearchBoxVisible));
+    }
+
+    [RelayCommand]
+    private void ClearSearch()
+    {
+        SearchQuery = string.Empty;
+        IsSearchExplicitlyOpened = false;
+    }
+
+    private void RefreshFilteredPresets()
+    {
+        Preset? previousSelection = SelectedPreset;
+        string query = SearchQuery.Trim();
+
+        FilteredPresets.Clear();
+        foreach (Preset preset in Presets)
+        {
+            if (string.IsNullOrEmpty(query) ||
+                preset.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                FilteredPresets.Add(preset);
+            }
+        }
+
+        if (previousSelection is not null && FilteredPresets.Contains(previousSelection))
+        {
+            SelectedPreset = previousSelection;
+        }
+        else if (SelectedPreset is not null && !FilteredPresets.Contains(SelectedPreset))
+        {
+            SelectedPreset = FilteredPresets.FirstOrDefault();
+        }
+
+        OnPropertyChanged(nameof(IsSearchBoxVisible));
+        OnPropertyChanged(nameof(IsSearchActive));
+        OnPropertyChanged(nameof(CanDragDropPresets));
+    }
+
+    public bool MovePreset(int oldIndex, int newIndex)
+    {
+        if (IsSearchActive || IsApplying ||
+            oldIndex < 0 || oldIndex >= Presets.Count ||
+            newIndex < 0 || newIndex >= Presets.Count ||
+            oldIndex == newIndex)
+        {
+            return false;
+        }
+
+        Preset moved = Presets[oldIndex];
+        Presets.Move(oldIndex, newIndex);
+        FilteredPresets.Move(oldIndex, newIndex);
+        SelectedPreset = moved;
+        PersistPresets();
+        PresetsChanged?.Invoke();
+        return true;
+    }
+
     [RelayCommand]
     private void DeleteSelectedPreset()
     {
-        if (SelectedPreset is null)
+        if (SelectedPreset is null || IsApplying)
         {
             return;
         }
 
         Preset toRemove = SelectedPreset;
+        int originalIndex = Presets.IndexOf(toRemove);
+        bool wasLastApplied = LastAppliedPresetId == toRemove.Id;
+
         _hotkeyService.Unregister(PresetActionPrefix + toRemove.Id);
         Presets.Remove(toRemove);
-        if (LastAppliedPresetId == toRemove.Id)
+        if (wasLastApplied)
         {
             SetLastAppliedPresetId(null);
         }
-        SelectedPreset = Presets.FirstOrDefault();
+
+        RefreshFilteredPresets();
+        SelectedPreset = FilteredPresets.FirstOrDefault() ?? Presets.FirstOrDefault();
 
         PersistPresets();
         PresetsChanged?.Invoke();
+
+        lock (_undoSync)
+        {
+            _pendingUndoDelete = new DeletedPresetUndoEntry(toRemove, originalIndex, wasLastApplied);
+            _undoExpireTimer?.Dispose();
+            _undoExpireTimer = new Timer(
+                OnUndoExpireElapsed,
+                null,
+                TimeSpan.FromSeconds(5),
+                Timeout.InfiniteTimeSpan);
+        }
+
+        UndoDeleteMessage = $"Пресет «{toRemove.Name}» удалён";
+        CanUndoDelete = true;
+    }
+
+    private void OnUndoExpireElapsed(object? state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        System.Windows.Threading.Dispatcher? dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.HasShutdownStarted && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(DismissUndoDelete);
+            return;
+        }
+
+        DismissUndoDelete();
+    }
+
+    [RelayCommand]
+    private void UndoDeletePreset()
+    {
+        DeletedPresetUndoEntry? entry;
+        lock (_undoSync)
+        {
+            entry = _pendingUndoDelete;
+            _pendingUndoDelete = null;
+            _undoExpireTimer?.Dispose();
+            _undoExpireTimer = null;
+        }
+
+        CanUndoDelete = false;
+        UndoDeleteMessage = string.Empty;
+
+        if (entry is null)
+        {
+            return;
+        }
+
+        int insertIndex = Math.Clamp(entry.OriginalIndex, 0, Presets.Count);
+        Presets.Insert(insertIndex, entry.Preset);
+        if (entry.WasLastApplied)
+        {
+            SetLastAppliedPresetId(entry.Preset.Id);
+        }
+
+        RefreshFilteredPresets();
+        SelectedPreset = entry.Preset;
+        PersistPresets();
+        RegisterPresetHotkey(entry.Preset);
+        PresetsChanged?.Invoke();
+    }
+
+    [RelayCommand]
+    private void DismissUndoDelete()
+    {
+        lock (_undoSync)
+        {
+            _pendingUndoDelete = null;
+            _undoExpireTimer?.Dispose();
+            _undoExpireTimer = null;
+        }
+
+        CanUndoDelete = false;
+        UndoDeleteMessage = string.Empty;
+    }
+
+    [RelayCommand]
+    private void CancelApply()
+    {
+        if (!IsApplying)
+        {
+            return;
+        }
+
+        _isUserCancelRequested = true;
+        ApplyProgressText = "Отмена...";
+        StatusMessage = "Отмена применения...";
+        _applyCts?.Cancel();
     }
 
     [RelayCommand]
@@ -288,21 +508,40 @@ public sealed partial class MainViewModel : ObservableObject
         SelectedEditor.RemoveWindow(item);
     }
 
-    public async Task ApplyPresetAsync(Preset preset)
+    public async Task ApplyPresetAsync(Preset preset, bool launchMissingApps = true)
     {
         _applyCts?.Cancel();
         _applyCts?.Dispose();
         _applyCts = new CancellationTokenSource();
+        _isUserCancelRequested = false;
         CancellationToken ct = _applyCts.Token;
 
+        int enabledCount = preset.Windows.Count(w => w.IsEnabled);
         IsApplying = true;
         _titleButtonService.SetSuspended(true);
+        ApplyProgressText = enabledCount > 0
+            ? $"Применение: 0 из {enabledCount}..."
+            : $"Применение «{preset.Name}»...";
         StatusMessage = $"Применение «{preset.Name}»...";
+
+        var progress = new Progress<(int Done, int Total)>(p =>
+        {
+            if (p.Total > 0)
+            {
+                ApplyProgressText = $"Применение: {p.Done} из {p.Total}...";
+                StatusMessage = $"Применение «{preset.Name}»: {p.Done} из {p.Total}...";
+            }
+        });
 
         try
         {
             nint anchorHwnd = ActiveMainWindowHandleProvider?.Invoke() ?? nint.Zero;
-            PresetApplyResult result = await _presetApplier.ApplyAsync(preset, ct, anchorHwnd);
+            PresetApplyResult result = await _presetApplier.ApplyAsync(
+                preset,
+                ct,
+                anchorHwnd,
+                progress: progress,
+                launchMissingApps: launchMissingApps);
 
             var details = new List<string>
             {
@@ -362,7 +601,10 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // Отмена не требует сохранения текста в нижней строке.
+            if (_isUserCancelRequested)
+            {
+                NotificationRequested?.Invoke("Применение отменено", $"Применение пресета «{preset.Name}» остановлено.", true);
+            }
         }
         catch (Exception ex)
         {
@@ -371,6 +613,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
         finally
         {
+            ApplyProgressText = string.Empty;
+            _isUserCancelRequested = false;
             StatusMessage = string.Empty;
             _titleButtonService.SetSuspended(false);
             IsApplying = false;
@@ -396,6 +640,8 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (merged.Count > 0)
         {
+            RefreshFilteredPresets();
+            SyncLastAppliedFlags();
             SelectedPreset ??= merged[0];
             PersistPresets();
             PresetsChanged?.Invoke();
@@ -415,15 +661,101 @@ public sealed partial class MainViewModel : ObservableObject
         await ApplyPresetAsync(target);
     }
 
-    private async void OnDisplayConfigurationSettled()
+    /// <summary>
+    /// Проверяет, что все требуемые мониторы пресета присутствуют в текущей топологии (предохранитель от DisplayPort-сна).
+    /// </summary>
+    public static bool AreRequiredMonitorsPresent(Preset preset, IReadOnlyList<MonitorInfo> currentMonitors)
     {
-        RefreshMonitorsSummary();
-        if (IsApplying)
+        var enabledWindows = preset.Windows.Where(w => w.IsEnabled).ToList();
+        if (enabledWindows.Count == 0)
+        {
+            return true;
+        }
+
+        if (currentMonitors.Count == 0)
+        {
+            return false;
+        }
+
+        var requiredDeviceIds = enabledWindows
+            .Select(w => w.MonitorDeviceId)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (requiredDeviceIds.Count > 0)
+        {
+            var availableIds = new HashSet<string>(
+                currentMonitors.Select(m => m.DeviceId).Where(id => !string.IsNullOrWhiteSpace(id)),
+                StringComparer.OrdinalIgnoreCase);
+
+            return requiredDeviceIds.All(availableIds.Contains);
+        }
+
+        var requiredDeviceNames = enabledWindows
+            .Select(w => w.MonitorDeviceName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (requiredDeviceNames.Count > 1)
+        {
+            var availableNames = new HashSet<string>(
+                currentMonitors.Select(m => m.DeviceName).Where(name => !string.IsNullOrWhiteSpace(name)),
+                StringComparer.OrdinalIgnoreCase);
+
+            return requiredDeviceNames.All(availableNames.Contains);
+        }
+
+        return true;
+    }
+
+    private void OnDisplayTopologyChanged()
+    {
+        if (_disposed)
         {
             return;
         }
 
-        await RestoreLastAppliedPresetAsync();
+        RefreshMonitorsSummary();
+    }
+
+    private async void OnDisplayConfigurationSettled()
+    {
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            RefreshMonitorsSummary();
+            if (IsApplying)
+            {
+                return;
+            }
+
+            Preset? target = LastAppliedPreset;
+            if (target is null)
+            {
+                return;
+            }
+
+            if (!AreRequiredMonitorsPresent(target, Monitors))
+            {
+                _logger.Info(
+                    $"Автовосстановление пресета «{target.Name}» пропущено: не все мониторы пресета активны " +
+                    $"(обнаружено мониторов: {Monitors.Count}).");
+                return;
+            }
+
+            // При автовосстановлении после смены дисплеев перемещаем только уже открытые окна без запуска закрытых.
+            await ApplyPresetAsync(target, launchMissingApps: false);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error("Ошибка при автовосстановлении пресета после смены конфигурации мониторов", ex);
+        }
     }
 
     private void LoadLastAppliedPresetId()
@@ -438,6 +770,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             LastAppliedPresetId = null;
         }
+
+        SyncLastAppliedFlags();
     }
 
     private void SetLastAppliedPresetId(Guid? presetId)
@@ -448,10 +782,17 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         LastAppliedPresetId = presetId;
-        AppSettings settings = _storageService.LoadSettings();
-        settings.LastAppliedPresetId = presetId;
-        _storageService.SaveSettings(settings);
+        SyncLastAppliedFlags();
+        _storageService.UpdateSettings(s => s.LastAppliedPresetId = presetId);
         PresetsChanged?.Invoke();
+    }
+
+    private void SyncLastAppliedFlags()
+    {
+        foreach (Preset preset in Presets)
+        {
+            preset.IsLastApplied = LastAppliedPresetId.HasValue && preset.Id == LastAppliedPresetId.Value;
+        }
     }
 
     private void LoadPresets()
@@ -463,13 +804,13 @@ public sealed partial class MainViewModel : ObservableObject
             Presets.Add(preset);
         }
 
-        SelectedPreset = Presets.FirstOrDefault();
+        RefreshFilteredPresets();
+        SelectedPreset = FilteredPresets.FirstOrDefault() ?? Presets.FirstOrDefault();
     }
 
-    private bool SaveEditedPreset(Preset preset)
+    private bool SaveEditedPresetMetadata(Preset preset)
     {
         PersistPresets();
-        RegisterPresetHotkey(preset);
         PresetsChanged?.Invoke();
         return true;
     }
@@ -580,6 +921,32 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 await ApplyPresetAsync(preset);
             }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _hotkeyService.HotkeyPressed -= OnHotkeyPressed;
+        _displayChangeMonitorService.DisplayTopologyChanged -= OnDisplayTopologyChanged;
+        _displayChangeMonitorService.DisplayConfigurationSettled -= OnDisplayConfigurationSettled;
+
+        SelectedEditor = null;
+
+        _applyCts?.Cancel();
+        _applyCts?.Dispose();
+        _applyCts = null;
+
+        lock (_undoSync)
+        {
+            _pendingUndoDelete = null;
+            _undoExpireTimer?.Dispose();
+            _undoExpireTimer = null;
         }
     }
 }

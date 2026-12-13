@@ -11,6 +11,7 @@ public sealed class PresetActionRunnerTests
     private sealed class NullLogger : IAppLogger
     {
         public string LogFilePath => string.Empty;
+        public bool VerboseEnabled { get; set; }
         public void Debug(string message) { }
         public void Info(string message) { }
         public void Warn(string message) { }

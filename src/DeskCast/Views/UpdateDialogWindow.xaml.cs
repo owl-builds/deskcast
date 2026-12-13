@@ -24,6 +24,7 @@ public partial class UpdateDialogWindow : FluentWindow
 
     public UpdateDialogWindow(
         IUpdateService updateService,
+        IThemeService themeService,
         UpdateInfo update,
         Func<bool> isRestartMinimizedProvider,
         Func<Task> prepareForExitAsync)
@@ -34,6 +35,7 @@ public partial class UpdateDialogWindow : FluentWindow
         _prepareForExitAsync = prepareForExitAsync;
 
         InitializeComponent();
+        themeService.ApplyToWindow(this);
 
         VersionTransitionText.Text = $"v{_updateService.CurrentVersion} → {_update.DisplayVersion}";
         PackageSizeText.Text = _update.AssetSizeBytes > 0

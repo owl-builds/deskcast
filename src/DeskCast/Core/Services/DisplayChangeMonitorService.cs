@@ -1,5 +1,3 @@
-using System.Windows;
-using System.Windows.Threading;
 using DeskCast.Core.Models;
 using DeskCast.Core.Services.Interfaces;
 using Microsoft.Win32;
@@ -7,33 +5,45 @@ using Microsoft.Win32;
 namespace DeskCast.Core.Services;
 
 /// <summary>
-/// Монитор изменения конфигурации дисплеев (SystemEvents.DisplaySettingsChanged) с дебаунсом 1500 мс.
+/// Монитор топологии дисплеев и режима питания (SystemEvents.DisplaySettingsChanged / PowerModeChanged / UserPreferenceChanged).
+/// Всегда поддерживает актуальность кэша MonitorService и разделяет события обновления UI и автовосстановления пресета.
 /// </summary>
 public sealed class DisplayChangeMonitorService : IDisplayChangeMonitorService
 {
-    private const int DebounceMs = 1500;
+    private const int TopologyDebounceMs = 300;
+    private const int NormalSettleDebounceMs = 1500;
+    private const int ResumeSettleDebounceMs = 3500;
 
     private readonly IStorageService _storageService;
+    private readonly IMonitorService _monitorService;
+    private readonly IUiDispatcher _uiDispatcher;
     private readonly IAppLogger _logger;
-    private readonly DispatcherTimer _debounceTimer;
+    private readonly IUiTimer _topologyTimer;
+    private readonly IUiTimer _settleTimer;
 
     private bool _initialized;
-    private bool _isEnabled;
+    private bool _autoRestoreEnabled;
     private bool _isSubscribed;
+    private bool _isPowerSuspended;
+    private int _currentSettleDebounceMs = NormalSettleDebounceMs;
     private bool _disposed;
 
+    public event Action? DisplayTopologyChanged;
     public event Action? DisplayConfigurationSettled;
 
-    public DisplayChangeMonitorService(IStorageService storageService, IAppLogger logger)
+    public DisplayChangeMonitorService(
+        IStorageService storageService,
+        IMonitorService monitorService,
+        IUiDispatcher uiDispatcher,
+        IAppLogger logger)
     {
         _storageService = storageService;
+        _monitorService = monitorService;
+        _uiDispatcher = uiDispatcher;
         _logger = logger;
 
-        _debounceTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(DebounceMs)
-        };
-        _debounceTimer.Tick += OnDebounceTick;
+        _topologyTimer = _uiDispatcher.CreateTimer(TimeSpan.FromMilliseconds(TopologyDebounceMs), OnTopologyDebounceTick);
+        _settleTimer = _uiDispatcher.CreateTimer(TimeSpan.FromMilliseconds(NormalSettleDebounceMs), OnSettleDebounceTick);
     }
 
     public void Initialize()
@@ -44,6 +54,7 @@ public sealed class DisplayChangeMonitorService : IDisplayChangeMonitorService
         }
 
         _initialized = true;
+        EnsureSystemSubscriptions();
         ReloadSettings(_storageService.LoadSettings());
     }
 
@@ -54,59 +65,168 @@ public sealed class DisplayChangeMonitorService : IDisplayChangeMonitorService
             return;
         }
 
-        _isEnabled = settings.AutoRestoreOnDisplayChange;
-        if (_isEnabled && !_isSubscribed)
+        bool wasEnabled = _autoRestoreEnabled;
+        _autoRestoreEnabled = settings.AutoRestoreOnDisplayChange;
+
+        if (!_autoRestoreEnabled)
         {
-            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
-            _isSubscribed = true;
-            _logger.Info("Подписка на изменение конфигурации мониторов включена.");
+            _uiDispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed)
+                {
+                    _settleTimer.Stop();
+                }
+            });
         }
-        else if (!_isEnabled && _isSubscribed)
+
+        if (wasEnabled != _autoRestoreEnabled)
         {
-            _debounceTimer.Stop();
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            _isSubscribed = false;
-            _logger.Info("Подписка на изменение конфигурации мониторов отключена.");
+            _logger.Info(_autoRestoreEnabled
+                ? "Автовосстановление пресета при смене мониторов включено."
+                : "Автовосстановление пресета при смене мониторов отключено.");
         }
+    }
+
+    private void EnsureSystemSubscriptions()
+    {
+        if (_isSubscribed || _disposed)
+        {
+            return;
+        }
+
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        _isSubscribed = true;
+        _logger.Info("Мониторинг топологии мониторов и режима питания активирован.");
     }
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        if (_disposed || !_isEnabled)
+        if (_disposed)
         {
             return;
         }
 
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
+        _monitorService.InvalidateCache();
+
+        if (_isPowerSuspended)
         {
-            RestartDebounceTimer();
             return;
         }
 
-        dispatcher.BeginInvoke(RestartDebounceTimer);
+        _uiDispatcher.BeginInvoke(RestartTimersAfterDisplayChange);
     }
 
-    private void RestartDebounceTimer()
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
     {
-        if (_disposed || !_isEnabled)
+        if (_disposed || e.Category != UserPreferenceCategory.Desktop)
         {
             return;
         }
 
-        _debounceTimer.Stop();
-        _debounceTimer.Start();
+        // Изменение положения/высоты панели задач меняет WorkArea мониторов.
+        _monitorService.InvalidateCache();
+        if (!_isPowerSuspended)
+        {
+            _uiDispatcher.BeginInvoke(RestartTopologyTimerOnly);
+        }
     }
 
-    private void OnDebounceTick(object? sender, EventArgs e)
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        _debounceTimer.Stop();
-        if (_disposed || !_isEnabled)
+        if (_disposed)
         {
             return;
         }
 
-        _logger.Info("Обнаружено изменение конфигурации мониторов — запуск автовосстановления пресета.");
+        switch (e.Mode)
+        {
+            case PowerModes.Suspend:
+                _isPowerSuspended = true;
+                _uiDispatcher.BeginInvoke(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    _topologyTimer.Stop();
+                    _settleTimer.Stop();
+                });
+                _logger.Info("Переход системы в сон (Suspend): мониторинг автовосстановления на паузе.");
+                break;
+
+            case PowerModes.Resume:
+                _isPowerSuspended = false;
+                _currentSettleDebounceMs = ResumeSettleDebounceMs;
+                _monitorService.InvalidateCache();
+                _uiDispatcher.BeginInvoke(RestartTimersAfterDisplayChange);
+                _logger.Info($"Выход системы из сна (Resume): окно стабилизации мониторов увеличено до {ResumeSettleDebounceMs} мс.");
+                break;
+        }
+    }
+
+    private void RestartTopologyTimerOnly()
+    {
+        if (_disposed || _isPowerSuspended)
+        {
+            return;
+        }
+
+        _topologyTimer.Stop();
+        _topologyTimer.Start();
+    }
+
+    private void RestartTimersAfterDisplayChange()
+    {
+        if (_disposed || _isPowerSuspended)
+        {
+            return;
+        }
+
+        _topologyTimer.Stop();
+        _topologyTimer.Start();
+
+        if (_autoRestoreEnabled)
+        {
+            _settleTimer.Stop();
+            _settleTimer.Interval = TimeSpan.FromMilliseconds(_currentSettleDebounceMs);
+            _settleTimer.Start();
+        }
+    }
+
+    private void OnTopologyDebounceTick()
+    {
+        _topologyTimer.Stop();
+        if (_disposed || _isPowerSuspended)
+        {
+            return;
+        }
+
+        _monitorService.InvalidateCache();
+        DisplayTopologyChanged?.Invoke();
+    }
+
+    private void OnSettleDebounceTick()
+    {
+        _settleTimer.Stop();
+        _currentSettleDebounceMs = NormalSettleDebounceMs;
+
+        if (_disposed || _isPowerSuspended)
+        {
+            return;
+        }
+
+        _monitorService.InvalidateCache();
+        DisplayTopologyChanged?.Invoke();
+
+        if (!_autoRestoreEnabled)
+        {
+            return;
+        }
+
+        _logger.Info("Конфигурация мониторов стабилизировалась — проверка автовосстановления пресета.");
         DisplayConfigurationSettled?.Invoke();
     }
 
@@ -118,12 +238,14 @@ public sealed class DisplayChangeMonitorService : IDisplayChangeMonitorService
         }
 
         _disposed = true;
-        _debounceTimer.Stop();
-        _debounceTimer.Tick -= OnDebounceTick;
+        _topologyTimer.Dispose();
+        _settleTimer.Dispose();
 
         if (_isSubscribed)
         {
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _isSubscribed = false;
         }
     }

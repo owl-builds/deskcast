@@ -3,15 +3,22 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                  xmlns:tray="clr-namespace:Wpf.Ui.Tray.Controls;assembly=Wpf.Ui.Tray"
+                 xmlns:models="clr-namespace:DeskCast.Core.Models"
                  Title="DeskCast"
                  Width="1120"
                  Height="740"
                  MinWidth="960"
                  MinHeight="660"
                  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                 UseLayoutRounding="True"
+                 SnapsToDevicePixels="True"
+                 TextOptions.TextFormattingMode="Display"
+                 TextOptions.TextRenderingMode="ClearType"
                  WindowStartupLocation="CenterScreen"
-                 ExtendsContentIntoTitleBar="True"
-                 WindowBackdropType="Mica">
+                 ExtendsContentIntoTitleBar="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Window.Resources>
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -59,7 +66,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="VersionFooterText"
                                    Grid.Column="0"
-                                   Text="v1.1.0"
+                                   Text="{x:Static models:AppVersionInfo.CurrentDisplayVersion}"
                                    FontSize="12"
                                    VerticalAlignment="Center"
                                    Margin="6,0,0,0"
@@ -103,6 +110,40 @@
                                   Grid.Column="1"
                                   VerticalAlignment="Bottom"
                                   Margin="16,0,16,12" />
+
+            <!-- Всплывающий баннер отмены удаления пресета -->
+            <Border x:Name="UndoDeleteBanner"
+                    Grid.Column="1"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="16,0,20,16"
+                    Padding="12,8"
+                    CornerRadius="8"
+                    Background="{DynamicResource QuickSwitcherSurfaceBrush}"
+                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    Visibility="{Binding CanUndoDelete, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:SymbolIcon Symbol="Delete20"
+                                   FontSize="16"
+                                   Margin="0,0,8,0"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding UndoDeleteMessage}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <ui:Button Appearance="Primary"
+                               Padding="10,4"
+                               Content="Отменить"
+                               Command="{Binding UndoDeletePresetCommand}" />
+                    <ui:Button Appearance="Transparent"
+                               Padding="6,4"
+                               Margin="4,0,0,0"
+                               Icon="{ui:SymbolIcon Dismiss16}"
+                               ToolTip="Скрыть"
+                               Command="{Binding DismissUndoDeleteCommand}" />
+                </StackPanel>
+            </Border>
         </Grid>
 
         <!-- Иконка в системном трее -->

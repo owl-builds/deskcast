@@ -15,21 +15,13 @@
     <Border x:Name="RootBorder"
             CornerRadius="4"
             BorderThickness="0"
+            Background="Transparent"
             Cursor="Hand"
+            MouseEnter="RootBorder_OnMouseEnter"
             MouseLeftButtonDown="RootBorder_OnMouseLeftButtonDown"
             MouseLeftButtonUp="RootBorder_OnMouseLeftButtonUp"
             MouseRightButtonUp="RootBorder_OnMouseRightButtonUp"
             MouseLeave="RootBorder_OnMouseLeave">
-        <Border.Style>
-            <Style TargetType="Border">
-                <Setter Property="Background" Value="Transparent" />
-                <Style.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="Background" Value="#2EFFFFFF" />
-                    </Trigger>
-                </Style.Triggers>
-            </Style>
-        </Border.Style>
         <Border.ToolTip>
             <ToolTip Padding="8,4"
                      Background="{DynamicResource ControlFillColorDefaultBrush}"
@@ -48,11 +40,12 @@
                           Click="ExcludeProcessMenuItem_OnClick" />
             </ContextMenu>
         </Border.ContextMenu>
-        <ui:SymbolIcon Symbol="ArrowSwap20"
+        <ui:SymbolIcon x:Name="SwapIcon"
+                       Symbol="ArrowSwap20"
                        FontSize="14"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+                       Foreground="#E6FFFFFF">
             <ui:SymbolIcon.Style>
                 <Style TargetType="ui:SymbolIcon">
                     <Setter Property="Opacity" Value="0.82" />

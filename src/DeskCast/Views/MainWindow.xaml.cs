@@ -4,12 +4,14 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using DeskCast.Core.Models;
 using DeskCast.Core.Services.Interfaces;
 using DeskCast.ViewModels;
 using DeskCast.Views.Pages;
 using Wpf.Ui;
 using Wpf.Ui.Controls;
+using IThemeService = DeskCast.Core.Services.Interfaces.IThemeService;
 
 namespace DeskCast.Views;
 
@@ -28,11 +30,16 @@ public partial class MainWindow : FluentWindow
     private readonly IDisplayChangeMonitorService _displayChangeMonitorService;
     private readonly IUpdateService _updateService;
     private readonly ITrayNotificationService _trayNotificationService;
+    private readonly IThemeService _themeService;
+    private readonly IStorageService _storageService;
+    private readonly IMonitorService _monitorService;
     private readonly IAppLogger _logger;
     private readonly ISnackbarService _snackbarService;
+    private readonly DispatcherTimer _boundsSaveTimer;
     private UpdateDialogWindow? _updateDialogWindow;
     private UpdateInfo? _manuallyRevealedUpdate;
     private bool _isManualFooterCheckRunning;
+    private bool _isRestoringPlacement;
     private bool _allowExit;
 
     public MainWindow(
@@ -46,6 +53,9 @@ public partial class MainWindow : FluentWindow
         IDisplayChangeMonitorService displayChangeMonitorService,
         IUpdateService updateService,
         ITrayNotificationService trayNotificationService,
+        IThemeService themeService,
+        IStorageService storageService,
+        IMonitorService monitorService,
         IAppLogger logger)
     {
         _mainViewModel = mainViewModel;
@@ -58,13 +68,30 @@ public partial class MainWindow : FluentWindow
         _displayChangeMonitorService = displayChangeMonitorService;
         _updateService = updateService;
         _trayNotificationService = trayNotificationService;
+        _themeService = themeService;
+        _storageService = storageService;
+        _monitorService = monitorService;
         _logger = logger;
 
         InitializeComponent();
+        _themeService.ApplyToWindow(this);
+        UndoDeleteBanner.DataContext = _mainViewModel;
+
+        _boundsSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(400)
+        };
+        _boundsSaveTimer.Tick += (_, _) =>
+        {
+            _boundsSaveTimer.Stop();
+            SaveWindowPlacementNow();
+        };
+
+        RestoreWindowPlacement();
 
         _snackbarService = new SnackbarService();
         _snackbarService.SetSnackbarPresenter(SnackbarPresenter);
-        VersionFooterText.Text = $"v{_updateService.CurrentVersion}";
+        VersionFooterText.Text = AppVersionInfo.CurrentDisplayVersion;
 
         _quickSwitcherWindow.Configure(preset => _mainViewModel.ApplyPresetAsync(preset));
         _mainViewModel.ActiveMainWindowHandleProvider = () => Dispatcher.Invoke(() =>
@@ -79,6 +106,10 @@ public partial class MainWindow : FluentWindow
         _updateService.TrayNotificationRequested += OnUpdateTrayNotificationRequested;
         _settingsViewModel.UpdateDialogRequested += ShowUpdateDialog;
         Loaded += (_, _) => EnsureTrayRegistered(new WindowInteropHelper(this).Handle);
+        LocationChanged += (_, _) => ScheduleWindowPlacementSave();
+        SizeChanged += (_, _) => ScheduleWindowPlacementSave();
+        StateChanged += (_, _) => ScheduleWindowPlacementSave();
+        PreviewKeyDown += OnMainWindowPreviewKeyDown;
 
         ContentFrame.Navigate(_presetsPage);
         RefreshUpdateIndicator();
@@ -158,6 +189,8 @@ public partial class MainWindow : FluentWindow
 
     public void ExitApplication()
     {
+        _boundsSaveTimer.Stop();
+        SaveWindowPlacementNow();
         _allowExit = true;
         _displayChangeMonitorService.Dispose();
         _titleButtonService.Dispose();
@@ -187,6 +220,9 @@ public partial class MainWindow : FluentWindow
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        _boundsSaveTimer.Stop();
+        SaveWindowPlacementNow();
+
         if (!_allowExit)
         {
             e.Cancel = true;
@@ -196,6 +232,124 @@ public partial class MainWindow : FluentWindow
         }
 
         base.OnClosing(e);
+    }
+
+    private void OnMainWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.F &&
+            System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control &&
+            ReferenceEquals(ContentFrame.Content, _presetsPage))
+        {
+            _presetsPage.FocusSearchBox();
+            e.Handled = true;
+        }
+    }
+
+    private void ScheduleWindowPlacementSave()
+    {
+        if (_isRestoringPlacement || !IsLoaded || WindowState == WindowState.Minimized)
+        {
+            return;
+        }
+
+        _boundsSaveTimer.Stop();
+        _boundsSaveTimer.Start();
+    }
+
+    private void SaveWindowPlacementNow()
+    {
+        if (_isRestoringPlacement || !IsLoaded)
+        {
+            return;
+        }
+
+        Rect rect = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, Width, Height)
+            : RestoreBounds;
+
+        if (rect.IsEmpty || double.IsNaN(rect.Left) || double.IsNaN(rect.Top) ||
+            rect.Width < MinWidth || rect.Height < MinHeight)
+        {
+            return;
+        }
+
+        var bounds = new WindowRect(
+            (int)Math.Round(rect.Left),
+            (int)Math.Round(rect.Top),
+            (int)Math.Round(rect.Width),
+            (int)Math.Round(rect.Height));
+        bool isMaximized = WindowState == WindowState.Maximized;
+
+        _storageService.UpdateSettings(s =>
+        {
+            s.MainWindowBounds = bounds;
+            s.MainWindowMaximized = isMaximized;
+        });
+    }
+
+    private void RestoreWindowPlacement()
+    {
+        AppSettings settings = _storageService.LoadSettings();
+        WindowRect? saved = settings.MainWindowBounds;
+        if (saved is null || saved.IsEmpty)
+        {
+            return;
+        }
+
+        IReadOnlyList<MonitorInfo> monitors = _monitorService.GetMonitors();
+        if (!IsBoundsVisibleOnAnyMonitor(saved, monitors))
+        {
+            return;
+        }
+
+        _isRestoringPlacement = true;
+        try
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = saved.Left;
+            Top = saved.Top;
+            Width = Math.Max(MinWidth, saved.Width);
+            Height = Math.Max(MinHeight, saved.Height);
+            if (settings.MainWindowMaximized)
+            {
+                WindowState = WindowState.Maximized;
+            }
+        }
+        finally
+        {
+            _isRestoringPlacement = false;
+        }
+    }
+
+    private static bool IsBoundsVisibleOnAnyMonitor(WindowRect bounds, IReadOnlyList<MonitorInfo> monitors)
+    {
+        if (monitors.Count == 0 || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return false;
+        }
+
+        var windowRect = new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+        foreach (MonitorInfo monitor in monitors)
+        {
+            double scale = monitor.ScaleFactor > 0 ? monitor.ScaleFactor : 1.0;
+            double workLeft = monitor.WorkArea.Left / scale;
+            double workTop = monitor.WorkArea.Top / scale;
+            double workWidth = monitor.WorkArea.Width / scale;
+            double workHeight = monitor.WorkArea.Height / scale;
+
+            var workRect = new Rect(workLeft, workTop, workWidth, workHeight);
+            Rect intersection = Rect.Intersect(windowRect, workRect);
+            if (!intersection.IsEmpty &&
+                intersection.Width >= 120 &&
+                intersection.Height >= 60 &&
+                windowRect.Top >= workTop - 8 &&
+                windowRect.Top <= workTop + workHeight - 40)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void NavPresetsButton_OnClick(object sender, RoutedEventArgs e)
@@ -331,6 +485,7 @@ public partial class MainWindow : FluentWindow
 
         _updateDialogWindow = new UpdateDialogWindow(
             _updateService,
+            _themeService,
             update,
             () => !IsVisible || WindowState == WindowState.Minimized,
             PrepareForUpdateRestartAsync);

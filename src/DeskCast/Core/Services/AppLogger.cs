@@ -10,9 +10,21 @@ namespace DeskCast.Core.Services;
 public sealed class AppLogger : IAppLogger
 {
     private const long MaxLogSizeBytes = 2 * 1024 * 1024;
+    private const int RotationCheckInterval = 100;
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly object _sync = new();
+    private int _writesSinceSizeCheck;
+    private long _estimatedBytesWritten;
+    private bool _sizeInitialized;
 
     public string LogFilePath { get; }
+
+#if DEBUG
+    public bool VerboseEnabled { get; set; } = true;
+#else
+    public bool VerboseEnabled { get; set; }
+#endif
 
     public AppLogger(string? baseDirectory = null)
     {
@@ -28,6 +40,11 @@ public sealed class AppLogger : IAppLogger
     public void Debug(string message)
     {
         System.Diagnostics.Debug.WriteLine($"[DeskCast.DEBUG] {message}");
+        if (!VerboseEnabled)
+        {
+            return;
+        }
+
         Write("DEBUG", message);
     }
 
@@ -46,19 +63,49 @@ public sealed class AppLogger : IAppLogger
     private void Write(string level, string message)
     {
         string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] {message}{Environment.NewLine}";
+        int lineBytes = Utf8NoBom.GetByteCount(line);
+
         lock (_sync)
         {
             try
             {
-                if (File.Exists(LogFilePath) && new FileInfo(LogFilePath).Length > MaxLogSizeBytes)
+                if (!_sizeInitialized)
                 {
-                    string archivePath = Path.Combine(
-                        Path.GetDirectoryName(LogFilePath)!,
-                        "deskcast.prev.log");
-                    File.Move(LogFilePath, archivePath, overwrite: true);
+                    _estimatedBytesWritten = File.Exists(LogFilePath) ? new FileInfo(LogFilePath).Length : 0;
+                    _sizeInitialized = true;
                 }
 
-                File.AppendAllText(LogFilePath, line, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                _writesSinceSizeCheck++;
+                bool shouldCheckRotation = _estimatedBytesWritten + lineBytes > MaxLogSizeBytes ||
+                                           _writesSinceSizeCheck >= RotationCheckInterval;
+
+                if (shouldCheckRotation)
+                {
+                    _writesSinceSizeCheck = 0;
+                    if (File.Exists(LogFilePath))
+                    {
+                        long actualSize = new FileInfo(LogFilePath).Length;
+                        if (actualSize > MaxLogSizeBytes)
+                        {
+                            string archivePath = Path.Combine(
+                                Path.GetDirectoryName(LogFilePath)!,
+                                "deskcast.prev.log");
+                            File.Move(LogFilePath, archivePath, overwrite: true);
+                            _estimatedBytesWritten = 0;
+                        }
+                        else
+                        {
+                            _estimatedBytesWritten = actualSize;
+                        }
+                    }
+                    else
+                    {
+                        _estimatedBytesWritten = 0;
+                    }
+                }
+
+                File.AppendAllText(LogFilePath, line, Utf8NoBom);
+                _estimatedBytesWritten += lineBytes;
             }
             catch (Exception ex)
             {

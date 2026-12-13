@@ -296,3 +296,49 @@ internal struct NOTIFYICONDATAW
     public Guid guidItem;
     public nint hBalloonIcon;
 }
+
+/// <summary>
+/// Информация о состоянии GUI-потока окна (активное меню, захват, фокус) для GetGUIThreadInfo.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct GUITHREADINFO
+{
+    public uint cbSize;
+    public uint flags;
+    public nint hwndActive;
+    public nint hwndFocus;
+    public nint hwndCapture;
+    public nint hwndMenuOwner;
+    public nint hwndMoveSize;
+    public nint hwndCaret;
+    public RECT rcCaret;
+}
+
+/// <summary>
+/// Заголовок DIB для захвата 1x1 пикселя через CreateDIBSection.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct BITMAPINFOHEADER
+{
+    public uint biSize;
+    public int biWidth;
+    public int biHeight;
+    public ushort biPlanes;
+    public ushort biBitCount;
+    public uint biCompression;
+    public uint biSizeImage;
+    public int biXPelsPerMeter;
+    public int biYPelsPerMeter;
+    public uint biClrUsed;
+    public uint biClrImportant;
+}
+
+/// <summary>
+/// Описание DIB-секции для GDI BitBlt.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct BITMAPINFO
+{
+    public BITMAPINFOHEADER bmiHeader;
+    public uint bmiColors;
+}

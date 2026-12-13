@@ -1,9 +1,5 @@
-using System.Windows;
-using System.Windows.Threading;
 using DeskCast.Core.Models;
-using DeskCast.Core.Native;
 using DeskCast.Core.Services.Interfaces;
-using DeskCast.Views;
 
 namespace DeskCast.Core.Services;
 
@@ -16,10 +12,13 @@ public sealed class TitleButtonService : ITitleButtonService
     private readonly IMonitorService _monitorService;
     private readonly IWindowManipulator _windowManipulator;
     private readonly IWindowEventMonitorService _eventMonitor;
-    private readonly TitleButtonWindow _buttonWindow;
+    private readonly ITitleButtonView _buttonWindow;
+    private readonly IUiDispatcher _uiDispatcher;
+    private readonly IWindowInputProbe _inputProbe;
+    private readonly ISmartSnapService? _smartSnapService;
+    private readonly IThemeService? _themeService;
     private readonly IAppLogger _logger;
-    private readonly DispatcherTimer _delayedRefreshTimer;
-    private readonly int _currentPid = Environment.ProcessId;
+    private readonly IUiTimer _delayedRefreshTimer;
 
     private bool _initialized;
     private bool _disposed;
@@ -27,13 +26,15 @@ public sealed class TitleButtonService : ITitleButtonService
     private bool _isEnabled;
     private bool _isSuspended;
     private bool _isMoveSizeActive;
+    private bool _isMenuActive;
+    private int _transferInProgress;
     private List<string> _excludedProcesses = [];
 
     private nint _trackedHwnd;
     private string _trackedProcessName = string.Empty;
     private string _lastDebugSignature = string.Empty;
 
-    // Кэш найденного отступа кнопки по (hwnd, width, isMaximized) для исключения лишних WM_NCHITTEST при перемещении.
+    // Кэш найденного отступа кнопки и яркости заголовка по (hwnd, width, isMaximized).
     private nint _cachedHwnd;
     private int _cachedWindowWidth;
     private bool _cachedIsMaximized;
@@ -41,6 +42,7 @@ public sealed class TitleButtonService : ITitleButtonService
     private int _cachedTopOffsetPx;
     private int _cachedBtnWidth;
     private int _cachedBtnHeight;
+    private bool? _cachedIsLightBackground;
 
     public event Action? ExcludedProcessesChanged;
 
@@ -49,21 +51,25 @@ public sealed class TitleButtonService : ITitleButtonService
         IMonitorService monitorService,
         IWindowManipulator windowManipulator,
         IWindowEventMonitorService eventMonitor,
-        TitleButtonWindow buttonWindow,
-        IAppLogger logger)
+        ITitleButtonView buttonWindow,
+        IUiDispatcher uiDispatcher,
+        IAppLogger logger,
+        IWindowInputProbe? inputProbe = null,
+        ISmartSnapService? smartSnapService = null,
+        IThemeService? themeService = null)
     {
         _storageService = storageService;
         _monitorService = monitorService;
         _windowManipulator = windowManipulator;
         _eventMonitor = eventMonitor;
         _buttonWindow = buttonWindow;
+        _uiDispatcher = uiDispatcher;
         _logger = logger;
+        _inputProbe = inputProbe ?? NativeWindowInputProbe.Instance;
+        _smartSnapService = smartSnapService;
+        _themeService = themeService;
 
-        _delayedRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(80)
-        };
-        _delayedRefreshTimer.Tick += OnDelayedRefreshTick;
+        _delayedRefreshTimer = _uiDispatcher.CreateTimer(TimeSpan.FromMilliseconds(100), OnDelayedRefreshTick);
     }
 
     public void Initialize()
@@ -78,6 +84,8 @@ public sealed class TitleButtonService : ITitleButtonService
         _buttonWindow.ExcludeCurrentProcessRequested += OnExcludeCurrentProcessRequested;
 
         _eventMonitor.ForegroundChanged += OnForegroundChanged;
+        _eventMonitor.MenuStarted += OnMenuStarted;
+        _eventMonitor.MenuEnded += OnMenuEnded;
         _eventMonitor.MoveSizeStarted += OnMoveSizeStarted;
         _eventMonitor.MoveSizeEnded += OnMoveSizeEnded;
         _eventMonitor.WindowLocationChanged += OnWindowLocationChanged;
@@ -85,6 +93,16 @@ public sealed class TitleButtonService : ITitleButtonService
         _eventMonitor.WindowRestored += OnWindowRestored;
         _eventMonitor.WindowDestroyed += OnWindowDestroyed;
         _eventMonitor.WindowCloakChanged += OnWindowCloakChanged;
+
+        if (_smartSnapService is not null)
+        {
+            _smartSnapService.SnapApplied += OnSmartSnapApplied;
+        }
+
+        if (_themeService is not null)
+        {
+            _themeService.ThemeChanged += OnThemeChanged;
+        }
 
         AppSettings settings = _storageService.LoadSettings();
         ReloadSettings(settings);
@@ -117,7 +135,7 @@ public sealed class TitleButtonService : ITitleButtonService
             _hooksAcquired = false;
         }
 
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
             RefreshForForegroundWindow();
             if (_isEnabled)
@@ -130,7 +148,7 @@ public sealed class TitleButtonService : ITitleButtonService
     public void SetSuspended(bool suspended)
     {
         _isSuspended = suspended;
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
             if (suspended)
             {
@@ -146,9 +164,26 @@ public sealed class TitleButtonService : ITitleButtonService
 
     private void OnForegroundChanged(nint hwnd)
     {
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
+            _isMenuActive = false;
             InvalidatePlacementCache();
+            RefreshForForegroundWindow();
+            ScheduleDelayedRefresh();
+        });
+    }
+
+    private void OnMenuStarted()
+    {
+        _isMenuActive = true;
+        _uiDispatcher.BeginInvoke(HideAndReset);
+    }
+
+    private void OnMenuEnded()
+    {
+        _isMenuActive = false;
+        _uiDispatcher.BeginInvoke(() =>
+        {
             RefreshForForegroundWindow();
             ScheduleDelayedRefresh();
         });
@@ -157,13 +192,39 @@ public sealed class TitleButtonService : ITitleButtonService
     private void OnMoveSizeStarted(nint hwnd)
     {
         _isMoveSizeActive = true;
-        RunOnUiThread(HideAndReset);
+        _uiDispatcher.BeginInvoke(HideAndReset);
     }
 
     private void OnMoveSizeEnded(nint hwnd)
     {
         _isMoveSizeActive = false;
-        RunOnUiThread(RefreshForForegroundWindow);
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            InvalidatePlacementCache();
+            RefreshForForegroundWindow();
+            ScheduleDelayedRefresh();
+        });
+    }
+
+    private void OnSmartSnapApplied(nint hwnd)
+    {
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            _isMoveSizeActive = false;
+            _isMenuActive = false;
+            InvalidatePlacementCache();
+            RefreshForForegroundWindow();
+            ScheduleDelayedRefresh();
+        });
+    }
+
+    private void OnThemeChanged(bool isDark)
+    {
+        _uiDispatcher.BeginInvoke(() =>
+        {
+            _cachedIsLightBackground = null;
+            RefreshForForegroundWindow();
+        });
     }
 
     private void OnWindowLocationChanged(nint hwnd)
@@ -175,7 +236,7 @@ public sealed class TitleButtonService : ITitleButtonService
 
         if (_trackedHwnd != nint.Zero && hwnd == _trackedHwnd)
         {
-            RunOnUiThread(RefreshForForegroundWindow);
+            _uiDispatcher.BeginInvoke(RefreshForForegroundWindow);
         }
     }
 
@@ -183,13 +244,13 @@ public sealed class TitleButtonService : ITitleButtonService
     {
         if (_trackedHwnd == hwnd)
         {
-            RunOnUiThread(HideAndReset);
+            _uiDispatcher.BeginInvoke(HideAndReset);
         }
     }
 
     private void OnWindowRestored(nint hwnd)
     {
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
             InvalidatePlacementCache();
             RefreshForForegroundWindow();
@@ -200,7 +261,7 @@ public sealed class TitleButtonService : ITitleButtonService
     {
         if (_trackedHwnd == hwnd)
         {
-            RunOnUiThread(() =>
+            _uiDispatcher.BeginInvoke(() =>
             {
                 InvalidatePlacementCache();
                 HideAndReset();
@@ -212,15 +273,15 @@ public sealed class TitleButtonService : ITitleButtonService
     {
         if (isCloaked && _trackedHwnd == hwnd)
         {
-            RunOnUiThread(HideAndReset);
+            _uiDispatcher.BeginInvoke(HideAndReset);
         }
         else if (!isCloaked)
         {
-            RunOnUiThread(RefreshForForegroundWindow);
+            _uiDispatcher.BeginInvoke(RefreshForForegroundWindow);
         }
     }
 
-    private void OnDelayedRefreshTick(object? sender, EventArgs e)
+    private void OnDelayedRefreshTick()
     {
         _delayedRefreshTimer.Stop();
         InvalidatePlacementCache();
@@ -235,9 +296,9 @@ public sealed class TitleButtonService : ITitleButtonService
 
     private void RefreshForForegroundWindow()
     {
-        if (_disposed || !_isEnabled || _isSuspended || _isMoveSizeActive)
+        if (_disposed || !_isEnabled || _isSuspended || _isMoveSizeActive || _isMenuActive)
         {
-            string reason = _disposed ? "disposed" : !_isEnabled ? "disabled" : _isSuspended ? "suspended" : "movesize";
+            string reason = _disposed ? "disposed" : !_isEnabled ? "disabled" : _isSuspended ? "suspended" : _isMoveSizeActive ? "movesize" : "menu";
             LogDebugOnce($"hide:{reason}", $"Кнопка переноса скрыта ({reason}).");
             HideAndReset();
             return;
@@ -251,18 +312,8 @@ public sealed class TitleButtonService : ITitleButtonService
             return;
         }
 
-        nint fgHwnd = NativeMethods.GetForegroundWindow();
-        if (fgHwnd == nint.Zero || fgHwnd == _buttonWindow.Handle)
-        {
-            LogDebugOnce($"hide:fg:{fgHwnd}", $"Кнопка переноса скрыта (fg=0x{fgHwnd:X}).");
-            HideAndReset();
-            return;
-        }
-
-        nint rootHwnd = NativeMethods.GetAncestor(fgHwnd, NativeConstants.GA_ROOT);
-        nint targetHwnd = rootHwnd != nint.Zero ? rootHwnd : fgHwnd;
-
-        if (!NativeMethods.IsWindow(targetHwnd) || targetHwnd == _buttonWindow.Handle)
+        nint targetHwnd = _inputProbe.GetForegroundRootWindow();
+        if (targetHwnd == nint.Zero || targetHwnd == _buttonWindow.Handle || !_inputProbe.IsWindow(targetHwnd))
         {
             LogDebugOnce($"hide:invalid:{targetHwnd}", $"Кнопка переноса скрыта (invalid target=0x{targetHwnd:X}).");
             HideAndReset();
@@ -277,24 +328,16 @@ public sealed class TitleButtonService : ITitleButtonService
             return;
         }
 
-        if (!WindowInspector.TryGetBounds(targetHwnd, out WindowRect rawBounds, out WindowRect visibleBounds))
+        if (!_inputProbe.TryGetBounds(targetHwnd, out WindowRect rawBounds, out WindowRect visibleBounds))
         {
             LogDebugOnce($"hide:nobounds:{targetHwnd}", $"Кнопка переноса скрыта (нет границ для 0x{targetHwnd:X}).");
             HideAndReset();
             return;
         }
 
-        long style = NativeMethods.GetWindowLongPtrW(targetHwnd, NativeConstants.GWL_STYLE).ToInt64();
-        long exStyle = NativeMethods.GetWindowLongPtrW(targetHwnd, NativeConstants.GWL_EXSTYLE).ToInt64();
-
-        bool isAppWindow = (exStyle & NativeConstants.WS_EX_APPWINDOW) != 0;
-        bool isToolWindow = (exStyle & NativeConstants.WS_EX_TOOLWINDOW) != 0;
-        bool isNoActivate = (exStyle & NativeConstants.WS_EX_NOACTIVATE) != 0;
-        bool hasOwnerWithoutApp = NativeMethods.GetWindow(targetHwnd, NativeConstants.GW_OWNER) != nint.Zero && !isAppWindow;
-
-        (uint pid, string processName, bool isElevated) = WindowInspector.GetProcessInfo(targetHwnd);
-        string className = WindowInspector.GetClassName(targetHwnd);
-        bool isMaximized = NativeMethods.IsZoomed(targetHwnd);
+        WindowStyleFlags styleFlags = _inputProbe.GetWindowStyleFlags(targetHwnd);
+        (uint pid, string processName, bool isElevated) = _inputProbe.GetProcessInfo(targetHwnd);
+        string className = _inputProbe.GetClassName(targetHwnd);
 
         var ctx = new TitleButtonWindowContext
         {
@@ -302,19 +345,19 @@ public sealed class TitleButtonService : ITitleButtonService
             IsSuspended = _isSuspended,
             MonitorCount = monitors.Count,
             IsMoveSizeActive = _isMoveSizeActive,
-            IsNotificationStateBlocking = WindowInspector.IsNotificationStateBlocking(),
-            IsOwnProcess = pid == _currentPid,
-            IsVisible = NativeMethods.IsWindowVisible(targetHwnd),
-            IsMinimized = NativeMethods.IsIconic(targetHwnd),
-            IsCloaked = WindowInspector.IsCloaked(targetHwnd),
-            IsToolWindow = isToolWindow && !isAppWindow,
-            IsNoActivate = isNoActivate,
-            HasOwnerWithoutAppWindow = hasOwnerWithoutApp,
-            HasCaption = (style & NativeConstants.WS_CAPTION) == NativeConstants.WS_CAPTION,
-            HasThickFrame = (style & NativeConstants.WS_THICKFRAME) != 0,
-            IsMaximized = isMaximized,
+            IsNotificationStateBlocking = _inputProbe.IsNotificationStateBlocking(),
+            IsOwnProcess = pid == _inputProbe.CurrentProcessId,
+            IsVisible = styleFlags.IsVisible,
+            IsMinimized = styleFlags.IsMinimized,
+            IsCloaked = styleFlags.IsCloaked,
+            IsToolWindow = styleFlags.IsToolWindow,
+            IsNoActivate = styleFlags.IsNoActivate,
+            HasOwnerWithoutAppWindow = styleFlags.HasOwnerWithoutAppWindow,
+            HasCaption = styleFlags.HasCaption,
+            HasThickFrame = styleFlags.HasThickFrame,
+            IsMaximized = styleFlags.IsMaximized,
             IsTargetElevated = isElevated,
-            IsCurrentProcessElevated = WindowInspector.IsCurrentProcessElevated,
+            IsCurrentProcessElevated = _inputProbe.IsCurrentProcessElevated,
             ClassName = className,
             ProcessName = processName,
             RawBounds = rawBounds,
@@ -338,7 +381,7 @@ public sealed class TitleButtonService : ITitleButtonService
             targetHwnd,
             rawBounds,
             visibleBounds,
-            isMaximized,
+            styleFlags.IsMaximized,
             monitor.ScaleFactor,
             out bool usedFallback);
 
@@ -351,14 +394,17 @@ public sealed class TitleButtonService : ITitleButtonService
             return;
         }
 
+        bool isLightBackground = ResolveTitleBarLightness(targetHwnd, visibleBounds, buttonRect);
+
         _trackedHwnd = targetHwnd;
         _trackedProcessName = processName;
+        _eventMonitor.TrackedLocationHwnd = targetHwnd;
 
         LogDebugOnce(
-            $"show:{targetHwnd}:{buttonRect.Left},{buttonRect.Top}:{usedFallback}",
-            $"Кнопка переноса показана для 0x{targetHwnd:X} ({processName}) в ({buttonRect.Left},{buttonRect.Top} {buttonRect.Width}x{buttonRect.Height}), fallback={usedFallback}.");
+            $"show:{targetHwnd}:{buttonRect.Left},{buttonRect.Top}:{usedFallback}:{isLightBackground}",
+            $"Кнопка переноса показана для 0x{targetHwnd:X} ({processName}) в ({buttonRect.Left},{buttonRect.Top} {buttonRect.Width}x{buttonRect.Height}), fallback={usedFallback}, lightBg={isLightBackground}.");
 
-        _buttonWindow.PositionOverTarget(buttonRect, targetHwnd, processName);
+        _buttonWindow.PositionOverTarget(buttonRect, targetHwnd, processName, isLightBackground);
         if (_buttonWindow.Handle != nint.Zero)
         {
             _eventMonitor.RegisterIgnoredWindow(_buttonWindow.Handle);
@@ -387,14 +433,14 @@ public sealed class TitleButtonService : ITitleButtonService
                 _cachedBtnHeight);
         }
 
-        WindowRect? captionBounds = WindowInspector.TryGetCaptionButtonBounds(targetHwnd);
+        WindowRect? captionBounds = _inputProbe.TryGetCaptionButtonBounds(targetHwnd);
         WindowRect? found = TitleButtonPositioner.FindCaptionButtonPlacement(
             rawBounds,
             visibleBounds,
             captionBounds,
             isMaximized,
             scaleFactor,
-            (x, y) => WindowInspector.QueryHitTest(targetHwnd, x, y, timeoutMs: 30),
+            (x, y) => _inputProbe.QueryHitTest(targetHwnd, x, y, timeoutMs: 30),
             out usedFallback);
 
         if (found is null)
@@ -424,24 +470,49 @@ public sealed class TitleButtonService : ITitleButtonService
         _logger.Debug(message);
     }
 
+    private bool ResolveTitleBarLightness(nint targetHwnd, WindowRect visibleBounds, WindowRect buttonRect)
+    {
+        if (_cachedHwnd == targetHwnd && _cachedIsLightBackground.HasValue)
+        {
+            return _cachedIsLightBackground.Value;
+        }
+
+        // Замеряем точку на 3 px левее левого края кнопки по её вертикальному центру, чтобы не считать саму кнопку.
+        int sampleX = Math.Max(visibleBounds.Left + 2, buttonRect.Left - 3);
+        int sampleY = buttonRect.Top + buttonRect.Height / 2;
+
+        bool isLight = _inputProbe.TrySampleScreenLuminance(sampleX, sampleY, out double relativeLuminance)
+            ? relativeLuminance >= 0.55
+            : !(_themeService?.IsDarkThemeActive ?? true);
+
+        _cachedIsLightBackground = isLight;
+        return isLight;
+    }
+
     private void InvalidatePlacementCache()
     {
         _cachedHwnd = nint.Zero;
         _cachedWindowWidth = 0;
         _cachedRightOffsetPx = null;
+        _cachedIsLightBackground = null;
     }
 
     private async void OnTransferRequested()
     {
-        nint targetHwnd = _trackedHwnd;
-        if (targetHwnd == nint.Zero || !NativeMethods.IsWindow(targetHwnd))
+        if (_disposed || Interlocked.Exchange(ref _transferInProgress, 1) != 0)
         {
-            HideAndReset();
             return;
         }
 
+        nint targetHwnd = _trackedHwnd;
         try
         {
+            if (targetHwnd == nint.Zero || !_inputProbe.IsWindow(targetHwnd))
+            {
+                HideAndReset();
+                return;
+            }
+
             IReadOnlyList<MonitorInfo> monitors = _monitorService.GetMonitors();
             MonitorInfo? sourceMonitor = _monitorService.GetMonitorForWindow(targetHwnd);
             if (sourceMonitor is null)
@@ -455,7 +526,7 @@ public sealed class TitleButtonService : ITitleButtonService
                 return;
             }
 
-            bool isMaximized = NativeMethods.IsZoomed(targetHwnd);
+            bool isMaximized = _inputProbe.IsZoomed(targetHwnd);
             WindowRect targetBounds;
             SavedWindowState targetState;
 
@@ -466,7 +537,7 @@ public sealed class TitleButtonService : ITitleButtonService
             }
             else
             {
-                if (!WindowInspector.TryGetBounds(targetHwnd, out _, out WindowRect currentVisible))
+                if (!_inputProbe.TryGetBounds(targetHwnd, out _, out WindowRect currentVisible))
                 {
                     return;
                 }
@@ -484,7 +555,7 @@ public sealed class TitleButtonService : ITitleButtonService
                 _logger.Warn($"Перенос окна 0x{targetHwnd:X} на монитор «{targetMonitor.FriendlyName}» завершился со статусом {status}.");
             }
 
-            RunOnUiThread(() =>
+            _uiDispatcher.BeginInvoke(() =>
             {
                 InvalidatePlacementCache();
                 RefreshForForegroundWindow();
@@ -493,6 +564,10 @@ public sealed class TitleButtonService : ITitleButtonService
         catch (Exception ex)
         {
             _logger.Error($"Ошибка переноса окна 0x{targetHwnd:X} на другой монитор", ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _transferInProgress, 0);
         }
     }
 
@@ -505,17 +580,23 @@ public sealed class TitleButtonService : ITitleButtonService
         }
 
         string normalized = TitleButtonVisibilityRules.NormalizeProcessName(_trackedProcessName);
-        AppSettings settings = _storageService.LoadSettings();
-        settings.TitleButtonExcludedProcesses ??= [];
-
-        if (!TitleButtonVisibilityRules.IsProcessExcluded(normalized, settings.TitleButtonExcludedProcesses))
+        bool added = false;
+        AppSettings updated = _storageService.UpdateSettings(s =>
         {
-            settings.TitleButtonExcludedProcesses.Add(normalized);
-            _storageService.SaveSettings(settings);
+            s.TitleButtonExcludedProcesses ??= [];
+            if (!TitleButtonVisibilityRules.IsProcessExcluded(normalized, s.TitleButtonExcludedProcesses))
+            {
+                s.TitleButtonExcludedProcesses.Add(normalized);
+                added = true;
+            }
+        });
+
+        if (added)
+        {
             _logger.Info($"Программа '{normalized}' добавлена в исключения кнопки переноса.");
         }
 
-        ReloadSettings(settings);
+        ReloadSettings(updated);
         ExcludedProcessesChanged?.Invoke();
     }
 
@@ -523,19 +604,8 @@ public sealed class TitleButtonService : ITitleButtonService
     {
         _trackedHwnd = nint.Zero;
         _trackedProcessName = string.Empty;
+        _eventMonitor.TrackedLocationHwnd = nint.Zero;
         _buttonWindow.HideButton();
-    }
-
-    private static void RunOnUiThread(Action action)
-    {
-        Dispatcher? dispatcher = Application.Current?.Dispatcher;
-        if (dispatcher is null || dispatcher.CheckAccess())
-        {
-            action();
-            return;
-        }
-
-        dispatcher.BeginInvoke(action);
     }
 
     public void Dispose()
@@ -546,8 +616,8 @@ public sealed class TitleButtonService : ITitleButtonService
         }
 
         _disposed = true;
-        _delayedRefreshTimer.Stop();
-        _delayedRefreshTimer.Tick -= OnDelayedRefreshTick;
+        _delayedRefreshTimer.Dispose();
+        _eventMonitor.TrackedLocationHwnd = nint.Zero;
 
         if (_initialized)
         {
@@ -555,6 +625,8 @@ public sealed class TitleButtonService : ITitleButtonService
             _buttonWindow.ExcludeCurrentProcessRequested -= OnExcludeCurrentProcessRequested;
 
             _eventMonitor.ForegroundChanged -= OnForegroundChanged;
+            _eventMonitor.MenuStarted -= OnMenuStarted;
+            _eventMonitor.MenuEnded -= OnMenuEnded;
             _eventMonitor.MoveSizeStarted -= OnMoveSizeStarted;
             _eventMonitor.MoveSizeEnded -= OnMoveSizeEnded;
             _eventMonitor.WindowLocationChanged -= OnWindowLocationChanged;
@@ -562,6 +634,16 @@ public sealed class TitleButtonService : ITitleButtonService
             _eventMonitor.WindowRestored -= OnWindowRestored;
             _eventMonitor.WindowDestroyed -= OnWindowDestroyed;
             _eventMonitor.WindowCloakChanged -= OnWindowCloakChanged;
+
+            if (_smartSnapService is not null)
+            {
+                _smartSnapService.SnapApplied -= OnSmartSnapApplied;
+            }
+
+            if (_themeService is not null)
+            {
+                _themeService.ThemeChanged -= OnThemeChanged;
+            }
         }
 
         if (_hooksAcquired)
@@ -570,7 +652,7 @@ public sealed class TitleButtonService : ITitleButtonService
             _hooksAcquired = false;
         }
 
-        RunOnUiThread(() =>
+        _uiDispatcher.BeginInvoke(() =>
         {
             if (_buttonWindow.Handle != nint.Zero)
             {

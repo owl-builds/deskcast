@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -13,14 +14,14 @@ using DeskCast.Core.Services.Interfaces;
 namespace DeskCast.Core.Services;
 
 /// <summary>
-/// Сервис автообновления через GitHub Releases API с проверкой SHA-256 и атомарной заменой exe.
+/// Сервис автообновления через GitHub Releases API с проверкой SHA-256 и отказоустойчивой заменой exe.
 /// </summary>
 public sealed partial class UpdateService : IUpdateService
 {
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/owl-builds/deskcast/releases/latest";
     public const string ReleasesPageFallbackUrl = "https://github.com/owl-builds/deskcast/releases/latest";
 
-    private static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan DefaultApiTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan InitialCheckDelay = TimeSpan.FromSeconds(15);
 
     private readonly IStorageService _storageService;
@@ -28,11 +29,15 @@ public sealed partial class UpdateService : IUpdateService
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly Func<string?> _processPathProvider;
+    private readonly ExecutableSwapper _executableSwapper;
+    private readonly Action<ProcessStartInfo> _processStarter;
+    private readonly TimeSpan _apiTimeout;
     private readonly SemaphoreSlim _checkGate = new(1, 1);
     private readonly object _timerSync = new();
 
     private Timer? _schedulerTimer;
     private bool _schedulerStarted;
+    private string? _cachedSkippedVersion;
     private bool _disposed;
 
     public string CurrentVersion { get; }
@@ -43,13 +48,14 @@ public sealed partial class UpdateService : IUpdateService
     {
         get
         {
-            if (AvailableUpdate is null || !AppVersionInfo.IsNewer(AvailableUpdate.Version, CurrentVersion))
+            UpdateInfo? available = AvailableUpdate;
+            if (available is null || !AppVersionInfo.IsNewer(available.Version, CurrentVersion))
             {
                 return false;
             }
 
-            AppSettings settings = _storageService.LoadSettings();
-            return !AppVersionInfo.AreSame(AvailableUpdate.Version, settings.SkippedUpdateVersion);
+            string? skippedVersion = Volatile.Read(ref _cachedSkippedVersion);
+            return !AppVersionInfo.AreSame(available.Version, skippedVersion);
         }
     }
 
@@ -61,7 +67,11 @@ public sealed partial class UpdateService : IUpdateService
         IAppLogger logger,
         HttpClient? httpClient = null,
         string? currentVersion = null,
-        Func<string?>? processPathProvider = null)
+        Func<string?>? processPathProvider = null,
+        ExecutableSwapper? executableSwapper = null,
+        Action<ProcessStartInfo>? processStarter = null,
+        Func<string, long>? freeSpaceProvider = null,
+        TimeSpan? apiTimeout = null)
     {
         _storageService = storageService;
         _logger = logger;
@@ -69,6 +79,12 @@ public sealed partial class UpdateService : IUpdateService
             ? AppVersionInfo.CurrentVersion
             : AppVersionInfo.Normalize(currentVersion);
         _processPathProvider = processPathProvider ?? (() => Environment.ProcessPath);
+        _executableSwapper = executableSwapper ?? new ExecutableSwapper(logger, freeSpaceProvider: freeSpaceProvider);
+        _processStarter = processStarter ?? (psi => Process.Start(psi));
+        _apiTimeout = apiTimeout ?? DefaultApiTimeout;
+
+        _cachedSkippedVersion = _storageService.LoadSettings().SkippedUpdateVersion;
+        _storageService.SettingsChanged += OnSettingsChanged;
 
         if (httpClient is not null)
         {
@@ -77,12 +93,23 @@ public sealed partial class UpdateService : IUpdateService
         }
         else
         {
-            _httpClient = new HttpClient
+            var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = DecompressionMethods.All,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+                DefaultProxyCredentials = CredentialCache.DefaultCredentials
+            };
+            _httpClient = new HttpClient(handler, disposeHandler: true)
             {
                 Timeout = TimeSpan.FromMinutes(15)
             };
             _ownsHttpClient = true;
         }
+    }
+
+    private void OnSettingsChanged(AppSettings settings)
+    {
+        Volatile.Write(ref _cachedSkippedVersion, settings.SkippedUpdateVersion);
     }
 
     public void StartScheduler()
@@ -193,7 +220,7 @@ public sealed partial class UpdateService : IUpdateService
             }
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(ApiTimeout);
+            timeoutCts.CancelAfter(_apiTimeout);
 
             using HttpResponseMessage response = await _httpClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -206,9 +233,19 @@ public sealed partial class UpdateService : IUpdateService
 
             if (!response.IsSuccessStatusCode)
             {
-                string statusError = $"Сервер GitHub вернул статус {(int)response.StatusCode}.";
+                string statusError = FormatHttpStatusError(response.StatusCode);
                 _logger.Warn($"Проверка обновлений не удалась: {statusError}");
                 return new UpdateCheckResult(UpdateCheckStatus.Failed, ErrorMessage: statusError);
+            }
+
+            string? mediaType = response.Content.Headers.ContentType?.MediaType;
+            if (!string.IsNullOrWhiteSpace(mediaType) &&
+                !mediaType.Contains("json", StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.Warn($"Проверка обновлений отклонена: неожиданный Content-Type '{mediaType}'.");
+                return new UpdateCheckResult(
+                    UpdateCheckStatus.Failed,
+                    ErrorMessage: "Сервер вернул неожиданный ответ вместо данных релиза (возможна страница авторизации сети или прокси).");
             }
 
             string? responseETag = response.Headers.ETag?.Tag;
@@ -224,17 +261,17 @@ public sealed partial class UpdateService : IUpdateService
             if (parsed is null || !AppVersionInfo.IsNewer(parsed.Version, CurrentVersion))
             {
                 AvailableUpdate = null;
-                UpdateStoredETag(settings, responseETag);
+                UpdateStoredETag(settings.UpdateCheckETag, responseETag);
                 AvailableUpdateChanged?.Invoke();
                 return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
             }
 
             AvailableUpdate = parsed;
             // Очищаем ETag при наличии новой версии, чтобы после перезапуска приложение не получило 304 вместо показа кнопки.
-            UpdateStoredETag(settings, null);
+            UpdateStoredETag(settings.UpdateCheckETag, null);
             AvailableUpdateChanged?.Invoke();
 
-            bool isSkipped = AppVersionInfo.AreSame(parsed.Version, settings.SkippedUpdateVersion);
+            bool isSkipped = AppVersionInfo.AreSame(parsed.Version, Volatile.Read(ref _cachedSkippedVersion));
             if (!isManual && ShouldNotifyInTray(parsed, CurrentVersion, settings, isManual: false))
             {
                 TrayNotificationRequested?.Invoke(parsed);
@@ -247,12 +284,17 @@ public sealed partial class UpdateService : IUpdateService
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _logger.Warn("Превышен таймаут (10 сек) при проверке обновлений.");
+            _logger.Warn("Превышен таймаут при проверке обновлений.");
             return new UpdateCheckResult(UpdateCheckStatus.Failed, ErrorMessage: "Не удалось дождаться ответа от GitHub.");
         }
         catch (OperationCanceledException)
         {
             return new UpdateCheckResult(UpdateCheckStatus.Failed, ErrorMessage: "Проверка обновлений отменена.");
+        }
+        catch (JsonException ex)
+        {
+            _logger.Warn($"Повреждённый JSON в ответе сервера обновлений: {ex.Message}");
+            return new UpdateCheckResult(UpdateCheckStatus.Failed, ErrorMessage: "Получен повреждённый ответ от сервера обновлений.");
         }
         catch (Exception ex)
         {
@@ -266,15 +308,30 @@ public sealed partial class UpdateService : IUpdateService
         }
     }
 
-    private void UpdateStoredETag(AppSettings settings, string? etag)
+    private static string FormatHttpStatusError(HttpStatusCode statusCode)
     {
-        if (string.Equals(settings.UpdateCheckETag, etag, StringComparison.Ordinal))
+        int code = (int)statusCode;
+        if (statusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            return $"Превышен лимит запросов к GitHub API (статус {code}). Попробуйте позже.";
+        }
+
+        if (code >= 500)
+        {
+            return $"Сервер GitHub временно недоступен (статус {code}).";
+        }
+
+        return $"Сервер GitHub вернул статус {code}.";
+    }
+
+    private void UpdateStoredETag(string? currentETag, string? newETag)
+    {
+        if (string.Equals(currentETag, newETag, StringComparison.Ordinal))
         {
             return;
         }
 
-        settings.UpdateCheckETag = etag;
-        _storageService.SaveSettings(settings);
+        _storageService.UpdateSettings(s => s.UpdateCheckETag = newETag);
     }
 
     public UpdateInstallBlockReason GetInstallBlockReason(string? processPath = null)
@@ -347,6 +404,17 @@ public sealed partial class UpdateService : IUpdateService
         string exePath = currentExePath!;
         string newExePath = exePath + ".new";
 
+        if (!_executableSwapper.HasEnoughFreeSpace(exePath, update.AssetSizeBytes, out long availableBytes, out long requiredBytes))
+        {
+            string requiredMb = FormatMegabytes(requiredBytes);
+            string availableMb = FormatMegabytes(availableBytes);
+            _logger.Warn($"Недостаточно свободного места для обновления {update.DisplayVersion}: требуется {requiredMb} МБ, доступно {availableMb} МБ.");
+            return new UpdateInstallResult(
+                false,
+                ErrorMessage: $"Недостаточно свободного места на диске (требуется {requiredMb} МБ, доступно {availableMb} МБ). Освободите место и повторите попытку.");
+        }
+
+        ExecutableSwapResult? swapResult = null;
         try
         {
             await DownloadFileAsync(update.DownloadUrl, newExePath, update.AssetSizeBytes, progress, ct).ConfigureAwait(false);
@@ -361,21 +429,40 @@ public sealed partial class UpdateService : IUpdateService
                     ErrorMessage: "Загруженный файл повреждён или не прошёл проверку подлинности (SHA-256 не совпал).");
             }
 
-            SwapExecutableFiles(exePath, newExePath);
+            swapResult = _executableSwapper.Swap(exePath, newExePath);
 
-            if (prepareForExitAsync is not null)
-            {
-                await prepareForExitAsync().ConfigureAwait(false);
-            }
-
+            // Запускаем новый процесс ДО освобождения сервисов/трея текущего процесса:
+            // новый процесс (--updated) ждёт освобождения Single-Instance Mutex до 5 сек,
+            // а при сбое Process.Start текущий экземпляр останется полностью рабочим после отката.
             string arguments = restartMinimized ? "--updated --minimized" : "--updated";
-            Process.Start(new ProcessStartInfo
+            var startInfo = new ProcessStartInfo
             {
                 FileName = exePath,
                 Arguments = arguments,
                 WorkingDirectory = Path.GetDirectoryName(exePath) ?? string.Empty,
                 UseShellExecute = true
-            });
+            };
+
+            try
+            {
+                _processStarter(startInfo);
+            }
+            catch (Exception startEx)
+            {
+                _logger.Error($"Не удалось запустить обновлённый исполняемый файл {exePath}", startEx);
+                bool rolledBack = _executableSwapper.TryRollback(exePath, swapResult.BackupExePath);
+                TryDeleteFile(newExePath, _logger);
+
+                string rollbackMessage = rolledBack
+                    ? $"Не удалось запустить обновлённый файл ({startEx.Message}). Предыдущая версия DeskCast восстановлена. Попробуйте обновить вручную со страницы GitHub."
+                    : $"Не удалось запустить обновлённый файл ({startEx.Message}) и выполнить автоматический откат. Откройте папку с программой и восстановите файл {Path.GetFileName(swapResult.BackupExePath)}.";
+                return new UpdateInstallResult(false, ErrorMessage: rollbackMessage);
+            }
+
+            if (prepareForExitAsync is not null)
+            {
+                await prepareForExitAsync().ConfigureAwait(false);
+            }
 
             return new UpdateInstallResult(true);
         }
@@ -391,6 +478,9 @@ public sealed partial class UpdateService : IUpdateService
             return new UpdateInstallResult(false, ErrorMessage: $"Не удалось установить обновление: {ex.Message}");
         }
     }
+
+    private static string FormatMegabytes(long bytes) =>
+        (bytes / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.GetCultureInfo("ru-RU"));
 
     private async Task DownloadFileAsync(
         string downloadUrl,
@@ -440,31 +530,11 @@ public sealed partial class UpdateService : IUpdateService
     }
 
     /// <summary>
-    /// Атомарно заменяет текущий исполняемый файл скачанным (.new -> текущий, текущий -> .old) с откатом при сбое.
+    /// Атомарно заменяет текущий исполняемый файл скачанным (.new -> текущий, текущий -> .old) с ретраями и откатом при сбое.
     /// </summary>
     public static void SwapExecutableFiles(string currentExePath, string newExePath)
     {
-        string oldExePath = currentExePath + ".old";
-
-        if (File.Exists(oldExePath))
-        {
-            File.Delete(oldExePath);
-        }
-
-        File.Move(currentExePath, oldExePath);
-        try
-        {
-            File.Move(newExePath, currentExePath);
-        }
-        catch
-        {
-            if (!File.Exists(currentExePath) && File.Exists(oldExePath))
-            {
-                File.Move(oldExePath, currentExePath);
-            }
-
-            throw;
-        }
+        new ExecutableSwapper().Swap(currentExePath, newExePath);
     }
 
     public void SkipVersion(string version)
@@ -475,9 +545,8 @@ public sealed partial class UpdateService : IUpdateService
             return;
         }
 
-        AppSettings settings = _storageService.LoadSettings();
-        settings.SkippedUpdateVersion = normalized;
-        _storageService.SaveSettings(settings);
+        _storageService.UpdateSettings(s => s.SkippedUpdateVersion = normalized);
+        Volatile.Write(ref _cachedSkippedVersion, normalized);
         AvailableUpdateChanged?.Invoke();
     }
 
@@ -489,14 +558,13 @@ public sealed partial class UpdateService : IUpdateService
             return;
         }
 
-        AppSettings settings = _storageService.LoadSettings();
-        if (AppVersionInfo.AreSame(settings.LastNotifiedUpdateVersion, normalized))
+        _storageService.UpdateSettings(s =>
         {
-            return;
-        }
-
-        settings.LastNotifiedUpdateVersion = normalized;
-        _storageService.SaveSettings(settings);
+            if (!AppVersionInfo.AreSame(s.LastNotifiedUpdateVersion, normalized))
+            {
+                s.LastNotifiedUpdateVersion = normalized;
+            }
+        });
     }
 
     public static bool ShouldNotifyInTray(
@@ -783,6 +851,8 @@ public sealed partial class UpdateService : IUpdateService
         }
 
         _disposed = true;
+        _storageService.SettingsChanged -= OnSettingsChanged;
+
         lock (_timerSync)
         {
             _schedulerTimer?.Dispose();

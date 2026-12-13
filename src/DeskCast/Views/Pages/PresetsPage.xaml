@@ -5,6 +5,9 @@
       xmlns:controls="clr-namespace:DeskCast.Views.Controls"
       Title="Пресеты"
       Foreground="{DynamicResource TextFillColorPrimaryBrush}">
+    <Page.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+    </Page.Resources>
     <Grid Margin="20,12,20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -52,53 +55,126 @@
                      Padding="10">
                 <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <ListBox Grid.Row="0"
-                             ItemsSource="{Binding Presets}"
+                    <!-- Поиск по пресетам -->
+                    <Grid Grid.Row="0"
+                          Margin="0,0,0,8"
+                          Visibility="{Binding IsSearchBoxVisible, Converter={StaticResource BoolToVisibility}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ui:TextBox x:Name="PresetSearchBox"
+                                    Grid.Column="0"
+                                    PlaceholderText="Поиск пресета..."
+                                    Icon="{ui:SymbolIcon Search16}"
+                                    Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+                        <ui:Button Grid.Column="1"
+                                   Margin="4,0,0,0"
+                                   Padding="6"
+                                   Appearance="Transparent"
+                                   ToolTip="Очистить поиск"
+                                   Icon="{ui:SymbolIcon Dismiss16}"
+                                   Command="{Binding ClearSearchCommand}"
+                                   Visibility="{Binding IsSearchActive, Converter={StaticResource BoolToVisibility}}" />
+                    </Grid>
+
+                    <ListBox x:Name="PresetsListBox"
+                             Grid.Row="1"
+                             ItemsSource="{Binding FilteredPresets}"
                              SelectedItem="{Binding SelectedPreset}"
                              HorizontalContentAlignment="Stretch"
                              BorderThickness="0"
                              Background="Transparent"
+                             AllowDrop="True"
+                             PreviewMouseLeftButtonDown="PresetsListBox_OnPreviewMouseLeftButtonDown"
+                             PreviewMouseMove="PresetsListBox_OnPreviewMouseMove"
+                             DragOver="PresetsListBox_OnDragOver"
+                             DragLeave="PresetsListBox_OnDragLeave"
+                             Drop="PresetsListBox_OnDrop"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <Grid Margin="2,4">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <TextBlock Grid.Row="0"
-                                               Text="{Binding Name}"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <Grid Grid.Row="1" Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Grid.Column="0"
-                                                   VerticalAlignment="Center"
-                                                   FontSize="11"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Text="{Binding WindowsCountLabel, Mode=OneWay}" />
-                                        <Border x:Name="HotkeyBadge"
-                                                Grid.Column="1"
-                                                CornerRadius="4"
-                                                Padding="6,1"
-                                                Background="{DynamicResource ControlFillColorSecondaryBrush}"
-                                                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                                BorderThickness="1">
-                                            <TextBlock Text="{Binding Hotkey.DisplayText}"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        </Border>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="LastAppliedStripe"
+                                            Grid.Column="0"
+                                            Width="3"
+                                            CornerRadius="1.5"
+                                            Margin="0,1,6,1"
+                                            Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                            ToolTip="Последний применённый пресет"
+                                            Visibility="Collapsed" />
+                                    <Grid Grid.Column="1">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0"
+                                                   Text="{Binding Name}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <Grid Grid.Row="1" Margin="0,4,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center">
+                                                <TextBlock VerticalAlignment="Center"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           Text="{Binding WindowsCountLabel, Mode=OneWay}" />
+                                                <ui:SymbolIcon x:Name="AudioIcon"
+                                                               Symbol="Speaker216"
+                                                               FontSize="11"
+                                                               Margin="6,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                               ToolTip="Задано аудиоустройство"
+                                                               Visibility="Collapsed" />
+                                                <ui:SymbolIcon x:Name="ActionsIcon"
+                                                               Symbol="Flash16"
+                                                               FontSize="11"
+                                                               Margin="4,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                               ToolTip="Есть включённые действия"
+                                                               Visibility="Collapsed" />
+                                            </StackPanel>
+                                            <Border x:Name="HotkeyBadge"
+                                                    Grid.Column="1"
+                                                    CornerRadius="4"
+                                                    Padding="6,1"
+                                                    Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                    BorderThickness="1">
+                                                <TextBlock Text="{Binding Hotkey.DisplayText}"
+                                                           FontSize="10"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </Border>
+                                        </Grid>
                                     </Grid>
                                 </Grid>
                                 <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsLastApplied}" Value="True">
+                                        <Setter TargetName="LastAppliedStripe" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding HasAudioDevice}" Value="True">
+                                        <Setter TargetName="AudioIcon" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding HasEnabledActions}" Value="True">
+                                        <Setter TargetName="ActionsIcon" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding Hotkey}" Value="{x:Null}">
                                         <Setter TargetName="HotkeyBadge" Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
@@ -110,13 +186,13 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <ui:Button Grid.Row="1"
+                    <ui:Button Grid.Row="2"
                                Margin="0,10,0,0"
                                HorizontalAlignment="Stretch"
                                Appearance="Secondary"
                                Icon="{ui:SymbolIcon Delete24}"
                                Content="Удалить пресет"
-                               IsEnabled="{Binding IsNotApplying}"
+                               IsEnabled="{Binding CanDeleteSelectedPreset}"
                                Command="{Binding DeleteSelectedPresetCommand}" />
                 </Grid>
             </ui:Card>
@@ -230,8 +306,19 @@
                                 <ui:Button Appearance="Primary"
                                            Icon="{ui:SymbolIcon Play24}"
                                            Content="Применить"
-                                           IsEnabled="{Binding DataContext.IsNotApplying, RelativeSource={RelativeSource AncestorType=Page}}"
+                                           Visibility="{Binding DataContext.IsNotApplying, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}"
                                            Command="{Binding DataContext.ApplySelectedPresetCommand, RelativeSource={RelativeSource AncestorType=Page}}" />
+                                <ui:Button Appearance="Secondary"
+                                           Visibility="{Binding DataContext.IsApplying, RelativeSource={RelativeSource AncestorType=Page}, Converter={StaticResource BoolToVisibility}}"
+                                           Command="{Binding DataContext.CancelApplyCommand, RelativeSource={RelativeSource AncestorType=Page}}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <ui:ProgressRing Width="14"
+                                                         Height="14"
+                                                         IsIndeterminate="True"
+                                                         Margin="0,0,6,0" />
+                                        <TextBlock Text="Отменить" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </ui:Button>
                                 <ui:Button Margin="8,0,0,0"
                                            Appearance="Secondary"
                                            Icon="{ui:SymbolIcon ArrowSync24}"
@@ -279,7 +366,7 @@
                             </Grid>
 
                             <TextBlock Text="{Binding HotkeyConflictMessage}"
-                                       Foreground="#FFFF6B6B"
+                                       Foreground="{DynamicResource DeskCastErrorTextBrush}"
                                        FontSize="12"
                                        Margin="0,6,0,0">
                                 <TextBlock.Style>
@@ -501,7 +588,11 @@
 
                             <!-- Раздел 3: Действия (звук + ссылки и команды) -->
                             <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
+                                          HorizontalScrollBarVisibility="Disabled"
+                                          PanningMode="None"
+                                          UseLayoutRounding="True"
+                                          SnapsToDevicePixels="True"
+                                          PreviewMouseWheel="ScrollViewer_OnPreviewMouseWheel">
                                 <ScrollViewer.Style>
                                     <Style TargetType="ScrollViewer">
                                         <Setter Property="Visibility" Value="Collapsed" />
@@ -515,8 +606,8 @@
                                 <StackPanel>
                                     <!-- Звук при включении пресета -->
                                     <Border CornerRadius="8"
-                                            Padding="12"
-                                            Margin="0,0,0,12"
+                                            Padding="12,10"
+                                            Margin="0,0,0,10"
                                             Background="{DynamicResource LayerFillColorDefaultBrush}"
                                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                                             BorderThickness="1">
@@ -528,7 +619,7 @@
                                                        FontSize="12"
                                                        TextWrapping="Wrap"
                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                       Margin="0,2,0,10" />
+                                                       Margin="0,2,0,8" />
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -551,7 +642,7 @@
 
                                     <!-- Запуск ссылок и программ -->
                                     <Border CornerRadius="8"
-                                            Padding="12"
+                                            Padding="12,10"
                                             Background="{DynamicResource LayerFillColorDefaultBrush}"
                                             BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
                                             BorderThickness="1">
@@ -563,34 +654,67 @@
                                                        FontSize="12"
                                                        TextWrapping="Wrap"
                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                       Margin="0,2,0,10" />
+                                                       Margin="0,2,0,8" />
 
+                                            <!-- Строка 1: тип действия + понятное название -->
                                             <Grid Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="210" />
+                                                    <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="8" />
                                                     <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="8" />
-                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
 
                                                 <ComboBox Grid.Column="0"
+                                                          MinWidth="150"
                                                           ItemsSource="{Binding ActionKindOptions}"
                                                           SelectedValue="{Binding NewActionKind, Mode=TwoWay}"
                                                           SelectedValuePath="Kind"
                                                           DisplayMemberPath="Label" />
 
                                                 <ui:TextBox Grid.Column="2"
+                                                            PlaceholderText="Понятное название действия (необязательно)"
+                                                            Text="{Binding NewActionLabel, UpdateSourceTrigger=PropertyChanged}" />
+                                            </Grid>
+
+                                            <!-- Строка 2: адрес/путь + Обзор... + Добавить -->
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <ui:TextBox Grid.Column="0"
                                                             PlaceholderText="{Binding NewActionTargetPlaceholder}"
                                                             Text="{Binding NewActionTarget, UpdateSourceTrigger=PropertyChanged}" />
 
-                                                <ui:Button Grid.Column="4"
+                                                <ui:Button Grid.Column="1"
+                                                           Margin="8,0,0,0"
+                                                           Appearance="Secondary"
+                                                           Icon="{ui:SymbolIcon FolderOpen20}"
+                                                           Content="Обзор..."
+                                                           Command="{Binding BrowseActionTargetCommand}">
+                                                    <ui:Button.Style>
+                                                        <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding NewActionKind}" Value="RunCommand">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </ui:Button.Style>
+                                                </ui:Button>
+
+                                                <ui:Button Grid.Column="2"
+                                                           Margin="8,0,0,0"
                                                            Appearance="Primary"
                                                            Icon="{ui:SymbolIcon Add20}"
                                                            Content="Добавить"
                                                            Command="{Binding AddActionCommand}" />
                                             </Grid>
 
+                                            <!-- Строка 3: параметры запуска (только для RunCommand) -->
                                             <ui:TextBox PlaceholderText="Необязательные параметры запуска (для программ и скриптов)"
                                                         Text="{Binding NewActionArguments, UpdateSourceTrigger=PropertyChanged}"
                                                         Margin="0,0,0,8">
@@ -637,6 +761,7 @@
                                                             <Grid>
                                                                 <Grid.ColumnDefinitions>
                                                                     <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="Auto" />
                                                                     <ColumnDefinition Width="*" />
                                                                     <ColumnDefinition Width="Auto" />
                                                                 </Grid.ColumnDefinitions>
@@ -646,19 +771,38 @@
                                                                           VerticalAlignment="Center"
                                                                           Margin="0,0,8,0" />
 
-                                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding DisplayTitle}"
-                                                                               FontWeight="SemiBold"
-                                                                               TextTrimming="CharacterEllipsis"
-                                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                                                                <ui:SymbolIcon Grid.Column="1"
+                                                                               FontSize="16"
+                                                                               VerticalAlignment="Center"
+                                                                               Margin="0,0,10,0"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                                                                    <ui:SymbolIcon.Style>
+                                                                        <Style TargetType="ui:SymbolIcon">
+                                                                            <Setter Property="Symbol" Value="Globe16" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding Kind}" Value="RunCommand">
+                                                                                    <Setter Property="Symbol" Value="Apps16" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </ui:SymbolIcon.Style>
+                                                                </ui:SymbolIcon>
+
+                                                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                                                    <ui:TextBox Text="{Binding Label, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                                                                PlaceholderText="{Binding Target}"
+                                                                                FontWeight="SemiBold"
+                                                                                Padding="6,3"
+                                                                                ToolTip="Понятное название действия (нажмите Enter для сохранения)"
+                                                                                KeyDown="ActionLabelBox_OnKeyDown" />
                                                                     <TextBlock Text="{Binding DisplayDetails}"
                                                                                FontSize="11"
                                                                                TextTrimming="CharacterEllipsis"
                                                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                                               Margin="0,2,0,0" />
+                                                                               Margin="2,3,0,0" />
                                                                 </StackPanel>
 
-                                                                <ui:Button Grid.Column="2"
+                                                                <ui:Button Grid.Column="3"
                                                                            Margin="8,0,0,0"
                                                                            Appearance="Transparent"
                                                                            ToolTip="Удалить действие"
@@ -703,12 +847,20 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <TextBlock Grid.Column="0"
-                       Text="{Binding StatusMessage}"
-                       FontSize="12"
-                       VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            <StackPanel Grid.Column="0"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+                <ui:ProgressRing Width="14"
+                                 Height="14"
+                                 IsIndeterminate="True"
+                                 Margin="0,0,8,0"
+                                 Visibility="{Binding IsApplying, Converter={StaticResource BoolToVisibility}}" />
+                <TextBlock Text="{Binding StatusMessage}"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
 
             <Border Grid.Column="2"
                     CornerRadius="6"

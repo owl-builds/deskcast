@@ -272,7 +272,13 @@ internal static class CoreAudioInterop
                 return hrConsole;
             }
 
-            return policyConfig.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
+            int hrMultimedia = policyConfig.SetDefaultEndpoint(deviceId, ERole.eMultimedia);
+            if (hrMultimedia != 0)
+            {
+                return hrMultimedia;
+            }
+
+            return policyConfig.SetDefaultEndpoint(deviceId, ERole.eCommunications);
         }
         finally
         {

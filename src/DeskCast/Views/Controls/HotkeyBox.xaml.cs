@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using DeskCast.Core.Models;
 
 namespace DeskCast.Views.Controls;
@@ -11,6 +12,7 @@ namespace DeskCast.Views.Controls;
 public partial class HotkeyBox : UserControl
 {
     private const string DefaultPlaceholder = "Не назначена (нажмите для записи)";
+    private readonly DispatcherTimer _hintTimer;
 
     public static readonly DependencyProperty HotkeyProperty =
         DependencyProperty.Register(
@@ -28,6 +30,12 @@ public partial class HotkeyBox : UserControl
     public HotkeyBox()
     {
         InitializeComponent();
+        _hintTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2.5)
+        };
+        _hintTimer.Tick += (_, _) => HideHint();
+        Unloaded += (_, _) => _hintTimer.Stop();
         UpdateText();
     }
 
@@ -66,12 +74,14 @@ public partial class HotkeyBox : UserControl
 
         if (key == Key.Escape)
         {
+            HideHint();
             Keyboard.ClearFocus();
             return;
         }
 
         if (key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
         {
+            HideHint();
             Hotkey = null;
             return;
         }
@@ -82,11 +92,14 @@ public partial class HotkeyBox : UserControl
         }
 
         ModifierKeys wpfMods = Keyboard.Modifiers;
-        if (wpfMods == ModifierKeys.None)
+        if (wpfMods == ModifierKeys.None || wpfMods.HasFlag(ModifierKeys.Windows))
         {
-            // Требуем хотя бы один модификатор, чтобы не перехватывать обычные буквы.
+            // Показываем короткую подсказку вместо молчаливого игнорирования.
+            ShowHint("Используйте сочетание с Ctrl, Alt или Shift");
             return;
         }
+
+        HideHint();
 
         HotkeyModifiers mods = HotkeyModifiers.None;
         if (wpfMods.HasFlag(ModifierKeys.Control)) mods |= HotkeyModifiers.Control;
@@ -110,7 +123,23 @@ public partial class HotkeyBox : UserControl
 
     private void ClearButton_OnClick(object sender, RoutedEventArgs e)
     {
+        HideHint();
         Hotkey = null;
+    }
+
+    private void ShowHint(string message)
+    {
+        ValidationHintText.Text = message;
+        ValidationHintText.Visibility = Visibility.Visible;
+        _hintTimer.Stop();
+        _hintTimer.Start();
+    }
+
+    private void HideHint()
+    {
+        _hintTimer.Stop();
+        ValidationHintText.Visibility = Visibility.Collapsed;
+        ValidationHintText.Text = string.Empty;
     }
 
     private static bool IsModifierKey(Key key)
